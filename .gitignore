@@ -13,7 +13,7 @@
 programs/core/keys
 *-keypair.json
 
-# One-off local dumps (scripts/dump-panta-catalog.sh and ad-hoc copies)
+# One-off local dumps
 *-dump.json
 
 # Local tooling, editors and OS files
@@ -38,12 +38,5 @@ test-ledger/
 # Demo keys and run state written by devnet/*.sh (hot keys for the demo only; never commit)
 /devnet/keys-*/
 devnet/keys-devnet/root1.json
-# Scratch written by the localnet harness while it runs (markets, watch lists, mock state)
-/localnet/*.txt
-/localnet/state-*.json
-/localnet/watch*.json
-/localnet/kickoff
-/localnet/t0
-
 # Node tools
 node_modules/

@@ -90,8 +90,7 @@ impl TransactionCost {
 /// `TransactionCost` answers "what leaves my wallet". This answers "and what do I get for it" —
 /// the other half of an informed decision, and the half a cost breakdown alone cannot express.
 ///
-/// `docs/research.md` §3.3 makes previewing before signing a locked decision: the projected
-/// outcome has to be on screen before a signature is requested, not after.
+/// The projected outcome has to be on screen before a signature is requested, not after.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct OrderPreview {
     /// Contracts (shares) acquired, as a decimal string.
@@ -144,8 +143,7 @@ pub struct UnsignedTransaction {
     /// approximation. Where they disagree, the block height is the authority.
     #[serde(default)]
     pub last_valid_block_height: Option<u64>,
-    /// What this costs, itemized. Shown before a signature is requested, never after - see
-    /// `docs/research.md` §3.3, where previewing before signing is a locked decision.
+    /// What this costs, itemized. Shown before a signature is requested, never after.
     pub cost: TransactionCost,
     /// What the signer receives. Absent for an action where "what do I get" isn't meaningful, such
     /// as creating a market.
@@ -177,7 +175,7 @@ pub struct BuyIntent {
     pub wallet: String,
     /// Minimum shares the caller will accept, computed from a fresh quote.
     ///
-    /// `docs/mvp.md` §1.5 locks this for the in-house AMM - a race that moves the price past the
+    /// `docs/formulas.md` §6 locks this for the in-house AMM - a race that moves the price past the
     /// user's tolerance should revert rather than fill badly - and the same protection is wanted
     /// on external venues. `None` where a venue offers no equivalent bound, which is a real gap
     /// to state plainly rather than quietly accept.

@@ -111,5 +111,4 @@ produced per category, as a sanity check.
 
 ## 6. Check matching
 
-Once matching v2 lands (Phase 4 of `aggregator-plan.md`), add labelled pairs for the new venue
-to the evaluation set and confirm precision stays at or above 99%.
+Add labelled pairs for the new venue to the matching evaluation set and confirm precision stays at or above 99%.

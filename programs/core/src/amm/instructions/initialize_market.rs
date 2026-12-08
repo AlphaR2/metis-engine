@@ -389,7 +389,7 @@ pub(crate) fn create_market(a: &Accounts, c: &Common) -> Result<(Market, Created
         return Err(MetisError::PaymentTooSmall.into());
     }
 
-    // docs/mvp.md 1.4: frozen on the market for life, computed once from
+    // docs/formulas.md §4: frozen on the market for life, computed once from
     // whatever Config.virtual_liquidity_multiple happens to be right now -
     // like quote_mint, a later admin change only affects markets created
     // after that change, never this one.

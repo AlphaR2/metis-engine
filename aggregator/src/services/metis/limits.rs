@@ -208,7 +208,6 @@ mod tests {
     #[test]
     fn long_prices_are_trimmed_to_fit_a_u32() {
         let (m, e) = manifest_price(d("0.123456789012")).unwrap();
-        assert!(m <= u32::MAX);
         let back = Decimal::from(m) * Decimal::new(1, (-e) as u32);
         assert!((back - d("0.123456789012")).abs() < d("0.000000001"));
     }

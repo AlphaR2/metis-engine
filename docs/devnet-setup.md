@@ -1,42 +1,102 @@
-# Devnet setup (on-chain)
+# Devnet setup
 
-How the two Metis programs are deployed to Solana devnet and initialised. This is the part that needs your own keys,
-so it is run from your machine. Hosting the services around it is in [`deployment.md`](deployment.md).
-
-Run commands from the repository root. The scripts default to `NET=devnet`.
+Deploys both programs to devnet, initialises them, and starts the background services. Run every
+command from the repository root. They send real devnet transactions.
 
 ## The build model
 
-- **Program ids** come from the keypairs `cargo build-sbf` writes to `target/deploy/` the first time it runs
-  (`metis_core-keypair.json`, `oracle-keypair.json`). Back them up: deleting `target/` regenerates different ids.
-- **Trust roots** (3 root keys and 1 guardian) are compiled into the programs and tools. Two roots together can
-  initialise and override; the guardian can only co-sign an unpause. Only public keys are ever put in the code.
-- **Demo timers** are a separate feature (`short-timers`), so a market's whole life takes about ten minutes. The
-  devnet build is `devnet,short-timers`. It must never be combined with `mainnet` (a compile error enforces that).
-- A localnet build with throwaway roots exists for rehearsal on a local validator; the build script refuses to
-  leave any localnet key inside a devnet binary.
+- **Program ids** come from `target/deploy/metis_core-keypair.json` and `oracle-keypair.json`.
+  `devnet/set-program-ids.sh` writes them into the code. Back the keypairs up.
+- **Trust roots** (three roots, one guardian) are compiled in as public keys
+  (`devnet/set-roots.sh`). Two root key files sign initialisation.
+- **Demo timers** (`short-timers`) make a market's whole life take minutes. The devnet build uses
+  them; production timers are 5 h (dispute) and 7 d (cancel).
+- **One token:** markets use pm-AMM's devnet mUSDC, so the pool and the live market share it.
 
-## Steps
+## 0. Environment
 
-1. **Choose the keys.** Three root pubkeys and one guardian pubkey, all different. Two root *key files* are needed
-   on the deploying machine for step 5.
-2. **Fill them in:** `devnet/set-roots.sh <root1> <root2> <root3> <guardian>`. It rejects duplicates, invalid
-   addresses and the throwaway test keys.
-3. **Build:** `devnet/00-build.sh`. It ends with `ok: no localnet root or guardian inside the devnet programs`,
-   prints the config and oracle-authority addresses and SHA-256 hashes of both programs.
-4. **Fund the deployer:** `devnet/cost.sh` prints the SOL needed from the real program sizes and devnet rent.
-   Export `RPC_URL` (a dedicated devnet RPC) and `DEPLOYER` (a keypair file).
-5. **Deploy and initialise:** export `ROOT_A` and `ROOT_B` (two root key files), then `devnet/01-setup.sh`. It checks
-   everything first, deploys both programs, creates the demo USDC mint (or, with `QUOTE_MINT=<mint>`, uses an
-   existing 6-decimal stablecoin such as mUSDC `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`), the oracle authority
-   and the market config, and attests the reporters and the operator. It is re-runnable; finished steps are skipped.
-6. **Verify (read-only):** `devnet/verify.sh` prints a PASS/FAIL line per check and never prints an RPC key.
-7. **Faucet key (demo mint only):** `devnet/make-faucet.sh` hands the demo USDC mint to a dedicated key so
-   `devnet/mint-to.sh` never needs the deployer (which is the programs' upgrade authority).
+```bash
+export NET=devnet
+export RPC_URL=<your devnet RPC>          # the scripts never print it
+export DEPLOYER=/path/to/deployer.json
+export ROOT_A=/path/to/root-a.json ROOT_B=/path/to/root-b.json
+export DEMO_KEYS=$PWD/devnet/keys-devnet-v2
+export QUOTE_MINT=3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ
+devnet/cost.sh                            # SOL the deployer needs
+```
 
-## Notes
+## 1. Program ids (only for a fresh deploy)
 
-- The demo programs use short timers: a real football match would be cancelled about twelve minutes after kickoff.
-  A live real-oracle fixture needs the same programs upgraded in place to real timers (same addresses).
-- Betting on the AMM runs until kickoff (`PRIMARY_WINDOW_SECS` = 0); the crank's `close_primary` then opens the
-  order books. The minimum seed is 5 USDC, and with the default dials such a market takes a single 10 USDC bet.
+```bash
+mkdir -p target/deploy/old && mv target/deploy/{metis_core,oracle}-keypair.json target/deploy/old/
+solana-keygen new --no-bip39-passphrase --silent -o target/deploy/metis_core-keypair.json
+solana-keygen new --no-bip39-passphrase --silent -o target/deploy/oracle-keypair.json
+devnet/set-program-ids.sh                 # prints the two new addresses
+```
+
+## 2. Build, deploy, verify
+
+```bash
+devnet/00-build.sh                        # refuses a build that carries test roots
+devnet/01-setup.sh                        # deploy, demo keys, oracle, config, attestations; re-runnable
+devnet/verify.sh                          # every line must say PASS
+```
+
+## 3. In-play keeper key
+
+```bash
+solana-keygen new --no-bip39-passphrase --silent -o "$DEMO_KEYS/inplay-keeper.json"
+solana transfer --allow-unfunded-recipient -u "$RPC_URL" --keypair "$DEPLOYER" \
+  $(solana-keygen pubkey "$DEMO_KEYS/inplay-keeper.json") 0.2
+```
+
+## 4. mUSDC
+
+The creator, both bettors and the keeper (100 per live market) need mUSDC, from pm-AMM's faucet:
+
+```bash
+for k in creator bettor1 bettor2 inplay-keeper; do
+  curl -s -X POST https://pm-amm-devnet.vercel.app/api/faucet -H 'content-type: application/json' \
+    --data "{\"wallet\":\"$(solana-keygen pubkey "$DEMO_KEYS/$k.json")\"}"; echo " <- $k"
+done
+```
+
+## 5. Services
+
+```bash
+devnet/02-start.sh                        # mock feeds, two reporters, crank, in-play keeper
+CORS_ORIGIN=<web app URL> devnet/run-aggregator.sh
+```
+
+Logs are in `$DEMO_KEYS/run/`. `CORS_ORIGIN` must be the web app's exact origin, or the browser
+blocks every request.
+
+## 6. Web app (Metis-Markets)
+
+```
+NEXT_PUBLIC_API_URL=<aggregator URL>
+NEXT_PUBLIC_METIS_CLUSTER=devnet
+NEXT_PUBLIC_METIS_PROGRAM=<core program id>
+NEXT_PUBLIC_ORACLE_PROGRAM=<oracle program id>
+NEXT_PUBLIC_DEVNET_USDC_MINT=3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ
+SOLANA_RPC_URL_DEVNET=<your devnet RPC>   # server-side only
+```
+
+## 7. Markets
+
+```bash
+devnet/03-markets.sh seed                 # standing markets hours away
+devnet/03-markets.sh live 330             # demo market: kickoff in 5½ min, then a 7-minute live window
+devnet/04-settle.sh <matchId> 2 0         # after the live window ends, within ~10 min of kickoff
+```
+
+Open the demo market before kickoff and keep that page: once kickoff passes the market leaves the
+events board, but its page keeps working.
+
+## If something fails
+
+- **`01-setup.sh` stopped halfway:** fix the cause and run it again; finished steps are skipped.
+- **A service is DOWN:** read its log in `$DEMO_KEYS/run/`, then run `02-start.sh` again.
+- **The keeper skips a market:** its quote mint isn't mUSDC, or kickoff passed long before the
+  keeper saw it.
+- **The market was cancelled:** no result reached the oracle within ~10 minutes of kickoff.

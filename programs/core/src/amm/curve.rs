@@ -41,7 +41,7 @@ pub fn symmetric_seed(fee: u64, num_outcomes: u8) -> u64 {
     isqrt(fee_sq / n) as u64
 }
 
-    /// docs/mvp.md 1.4: virtual_per_side = k × (seed / 2^(1/r)). At r = 2,
+    /// docs/formulas.md §4: virtual_per_side = k × (seed / 2^(1/r)). At r = 2,
     /// seed / 2^(1/r) = seed/√2 — exactly the quantity `symmetric_seed` already
     /// computes (floor-rounded). So this is just that output, scaled by k.
     pub fn virtual_liquidity_per_side(seed_per_side: u64, k: u64) -> Option<u64> {
@@ -795,7 +795,7 @@ mod tests {
         }
     }
 
-    // Test F - min_shares_out comparison logic (docs/mvp.md 1.5's planned
+    // Test F - min_shares_out comparison logic (docs/formulas.md §6's planned
     // replacement for the now-retired Config.slippage_limit_bps check): a
     // trade should succeed only when actual shares received meet or exceed
     // the caller's minimum. Tests the comparison in isolation — process_place_bet
@@ -998,7 +998,7 @@ mod tests {
         // below (real=25 -> priced=16, a decrease). The sign is geometry- and
         // side-dependent; there is no universal "virtual liquidity always
         // raises/lowers the delta" property to assert here. What IS always
-        // true, and is what docs/mvp.md's protections actually care about, is
+        // true, and is what the slippage and impact guards actually care about, is
         // price impact (bps) shrinking - see
         // virtual_liquidity_shrinks_price_impact_vs_mvp_worked_example below,
         // a single pinned worked example rather than a false generalization.
@@ -1008,7 +1008,7 @@ mod tests {
         // invariance shortcut.
     }
 
-    // ── virtual liquidity (docs/mvp.md 1.4) ────────────────────────────
+    // ── virtual liquidity (docs/formulas.md §4) ────────────────────────────
 
     // Pins the exact counterexample that disproved the earlier "delta is
     // always offset-invariant" claim above: on a lopsided pool, buying into
@@ -1047,12 +1047,12 @@ mod tests {
     }
 
     // virtual_liquidity_per_side is just symmetric_seed(fee, 2) x k — this
-    // checks that reuse against the docs/mvp.md 1.4 worked example
+    // checks that reuse against the docs/formulas.md §4 worked example
     // (seed = $20, k = 30 -> virtual_per_side ~= 424.26).
     #[test]
     fn virtual_liquidity_matches_mvp_worked_example() {
         let seed = 20_000_000u64; // dial: $20, the docs' worked example (pinned; MIN_SEED is now $30)
-        let k = 30u64; // dial: docs/mvp.md 1.4's k
+        let k = 30u64; // dial: docs/formulas.md §4's k
 
         let q0 = symmetric_seed(seed, 2);
         let virtual_per_side =
@@ -1067,7 +1067,7 @@ mod tests {
         assert_eq!(virtual_per_side, q0 * k, "must just be q0 scaled by k");
         assert!(
             (dollars - 424.26).abs() < 1.0,
-            "expected roughly docs/mvp.md 1.4's worked example (~424.26), got {dollars:.2}"
+            "expected roughly docs/formulas.md §4's worked example (~424.26), got {dollars:.2}"
         );
     }
 
@@ -1087,7 +1087,7 @@ mod tests {
         assert_eq!(got, [1_500, 2_500]);
     }
 
-    // The demonstration this whole mechanism exists for: docs/mvp.md 1.3
+    // The demonstration this whole mechanism exists for: docs/formulas.md §2
     // cites a $50 first trade into a $20 seed measuring 7.18pp of price
     // impact with NO virtual liquidity. The same trade against the same
     // seed, once k=30 virtual liquidity is applied, must move the market
@@ -1109,7 +1109,7 @@ mod tests {
 
         let pp = |bps: u32| bps as f64 / 100.0;
         println!(
-            "without virtual liquidity: {:.2}pp impact (docs/mvp.md 1.3 cites ~7.18pp)",
+            "without virtual liquidity: {:.2}pp impact (docs/formulas.md §2 cites ~7.18pp)",
             pp(without.price_impact_bps)
         );
         println!(

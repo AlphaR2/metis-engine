@@ -5,8 +5,7 @@
 **Scope:** Panta (8 category pages + 84 market details) and Jupiter (11 category pages, 50
 events each, most-traded first: 519 events, 6,090 markets).
 
-This is Phase 0 of [aggregator-plan.md](aggregator-plan.md). It records what each venue gives
-us for free, and what the extraction step has to produce.
+This records what each venue gives us for free, and what the extraction step has to produce.
 
 ---
 

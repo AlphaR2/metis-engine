@@ -56,26 +56,10 @@ test-core: build-core
 # and integration suite.
 verify: test-all test-core
 
-# ── Local rehearsal (throwaway keys, shortened clocks; see localnet/README.md) ──
+# ── Local rehearsal (throwaway keys, demo timers): a validator with both programs, then the devnet scripts ──
 
-# Programs with the localnet roots and shortened timers, plus the operator tools.
-localnet-build:
-    cargo build-sbf --manifest-path programs/core/Cargo.toml   --features localnet --sbf-out-dir target/localnet
-    cargo build-sbf --manifest-path programs/oracle/Cargo.toml --features localnet --sbf-out-dir target/localnet
-    cargo build -p metis-ops -p oracle-keeper --features metis-ops/localnet,oracle-keeper/localnet
-
-# A fresh local validator with both programs and the real Manifest (foreground).
 localnet-validator:
-    localnet/validator.sh
-
-# One-time setup on that validator: keys, USDC mint, trust accounts, attestations.
-localnet-setup:
-    localnet/setup.sh
-
-# The aggregator against the local validator, in-memory (no database).
-localnet-aggregator:
-    DATABASE_URL= ENABLED_VENUES=metis METIS_RPC_URL=http://127.0.0.1:8899 REFRESH_INTERVAL_SECS=30 \
-      cargo run -p metis-aggregator --features localnet --bin metis-api
+    NET=local devnet/local-validator.sh
 
 # ── Deploying (devnet/mainnet): see deploy/deploy.sh for the environment it needs ──
 

@@ -1,4 +1,4 @@
-# Deploying the hosted demo: GitHub, Railway, Vercel
+# Hosting the demo: Railway and Vercel
 
 Every step is done by hand in a dashboard. No key ever leaves your own machine except as a variable you paste into your
 own Railway project.
@@ -16,27 +16,11 @@ mainnet). The worker has no HTTP endpoint: it only runs background processes. Yo
 
 ---
 
-## Part 1. Three things only your own computer can do
+## Part 1. Two things only your own computer can do
 
 These use your private keys, so they happen on your machine and nothing is shared.
 
-### 1.1 Give the demo USDC mint to a separate "faucet" key (demo mint only)
-
-Skip this if `devnet/01-setup.sh` ran with `QUOTE_MINT` set (an existing stablecoin such as mUSDC): there is no mint
-authority of ours to move. Otherwise: `devnet/mint-to.sh` mints demo tokens to testers' wallets, and it should not need
-your deployer key (that key can upgrade your programs), so the mint authority moves to a new key that can do nothing else.
-
-Open a terminal in `metis-engine/` and run, with your own paths:
-
-```bash
-export RPC_URL='<your Helius devnet URL>'
-export DEPLOYER=/absolute/path/to/your-deployer.json
-devnet/make-faucet.sh
-```
-
-It must end with `done: the faucet key now controls the demo USDC mint`.
-
-### 1.2 Make the one file the worker needs
+### 1.1 Make the one file the worker needs
 
 Why: the worker (the thing that reports match scores and settles markets) needs the demo's hot keys. They go into one
 text file that you paste into Railway.
@@ -47,9 +31,9 @@ devnet/pack-secrets.sh
 
 This creates `devnet/keys-devnet/secrets.b64`. It contains the operator, reporters, creator, bettors, treasury, mint
 and faucet keys. It does **not** contain your roots, guardian or deployer. You'll copy its contents
-in Part 3, then delete it.
+in Part 2, then delete it.
 
-### 1.3 Look up two values you'll paste later
+### 1.2 Look up two values you'll paste later
 
 - The mint address: open `devnet/keys-devnet/state.env` in a text editor; the line `MINT=...`. (Public.)
 - Your core program address and oracle program address: already in the code; for reference, they are the two
@@ -57,29 +41,7 @@ in Part 3, then delete it.
 
 ---
 
-## Part 2. Put the code on GitHub
-
-You have two repos already: `AlphaR2/metis-engine` and `AlphaR2/Metis-Markets`.
-
-### 2.1 Check what is about to be uploaded (do this before every commit)
-
-In GitHub Desktop (or `git status`), look at the list of changed files. You must **not** see any of these:
-`devnet/keys-devnet/…`, `target/…`, `aggregator/.env`, `localnet/keys/…`, anything ending in `-keypair.json`, or
-`.env.local` in the website. They are all already ignored, so they should not appear; this check is your safety net.
-
-You **do** need these in `metis-engine`: `Dockerfile`, `Dockerfile.worker`, the whole `devnet/` folder,
-`authority/src/network.rs` (it holds your four **public** root/guardian addresses, and the build compiles them in),
-`Cargo.lock`, and the `programs`, `tools`, `aggregator` folders. 
-
-### 2.2 Commit and push both repos
-
-Commit with a message like "Hosted demo", then push. Do this for `metis-engine` and for `Metis-Markets`.
-
-If either repo is public, remember that the code is then public. The keys are not in it.
-
----
-
-## Part 3. Railway: the worker
+## Part 2. Railway: the worker
 
 1. Go to railway.app → **New Project** → **Deploy from GitHub repo** → choose `metis-engine`.
    (First time: Railway asks to install its GitHub app. Allow access to this repo.)
@@ -105,7 +67,7 @@ If the build fails, read the last 40 lines of the deployment log: the cause is a
 
 ---
 
-## Part 4. Railway: the API (aggregator)
+## Part 3. Railway: the API (aggregator)
 
 1. In the same Railway project: **New** → **GitHub Repo** → `metis-engine` again. Rename it **metis-api**.
    (Same repo, a second service. Leave the Dockerfile path alone: the default `Dockerfile` is the right one.)
@@ -127,7 +89,7 @@ If the build fails, read the last 40 lines of the deployment log: the cause is a
 
 ---
 
-## Part 5. Vercel: the website
+## Part 4. Vercel: the website
 
 1. vercel.com → **Add New… → Project** → import `Metis-Markets`.
 2. Framework: Next.js (detected). Leave the root directory as is.
@@ -147,7 +109,7 @@ If the build fails, read the last 40 lines of the deployment log: the cause is a
 
 ---
 
-## Part 6. Tell the backend which website may talk to it
+## Part 5. Tell the backend which website may talk to it
 
 In Railway, add this variable to the **metis-api** service:
 
@@ -160,7 +122,7 @@ The service restarts on its own. Then open `https://<your Vercel address>/status
 
 ---
 
-## Part 7. Put the demo on the board
+## Part 6. Put the demo on the board
 
 The markets and fixtures are created on the worker, so its keepers watch them. Open a shell on it (Railway → the
 metis-worker service → **⋯ → Shell**, or `railway ssh`) and run:
@@ -168,15 +130,9 @@ metis-worker service → **⋯ → Shell**, or `railway ssh`) and run:
 1. `devnet/03-markets.sh seed` and wait about a minute. The Events page now has 4 markets.
 2. Install a Solana wallet extension, switch it to **Devnet**, connect it on the site, and hold some of the quote
    token (the demo USDC: `devnet/mint-to.sh <wallet> <amount>` from your own machine; mUSDC: its own faucet).
-3. Place a bet. Betting runs until kickoff; then the crank opens the order books.
+3. Place a bet. Betting runs until kickoff; then the in-play keeper opens the live market.
 4. To finish a match: `devnet/04-settle.sh <match id> <home goals> <away goals>` on the worker (the match ids are in
    `$DEMO_KEYS/run/fixtures.tsv`). After the dispute window the market settles. Claim in **Portfolio**.
-
-## Part 8. Panta (video 1)
-
-In the website's Create page, choose the **Panta** tab and connect a **mainnet** wallet. The quote shows what
-Panta charges before you sign: it is real money. Create one market, then check it appears on the board.
-To get the Fill Score matching, make a Metis market with the exact same question.
 
 ## When something breaks
 

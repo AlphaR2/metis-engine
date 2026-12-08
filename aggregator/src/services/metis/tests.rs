@@ -762,7 +762,7 @@ mod real_program {
     /// the network's live blockhash.
     fn signed(bytes: &[u8], wallet: &Keypair, live_blockhash: solana_hash::Hash) -> VersionedTransaction {
         let mut pos = 0;
-        let mut shortvec = |bytes: &[u8], pos: &mut usize| {
+        let shortvec = |bytes: &[u8], pos: &mut usize| {
             let mut value = 0usize;
             for i in 0..3 {
                 let b = bytes[*pos];

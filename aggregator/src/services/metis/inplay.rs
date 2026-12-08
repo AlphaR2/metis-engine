@@ -569,11 +569,11 @@ impl MetisAdapter {
                 continue;
             }
             let Some((_, m)) = self.inplay_of(metis, pool).await? else { continue };
-            for side in 0..2 {
-                if held[side] == 0 {
+            for (side, &atoms) in held.iter().enumerate() {
+                if atoms == 0 {
                     continue;
                 }
-                let tokens = usdc(held[side]);
+                let tokens = usdc(atoms);
                 let price = if side == 0 { m.price_yes(now) } else { 1.0 - m.price_yes(now) };
                 let state = match (m.resolved, m.winning_side as usize == side) {
                     (false, _) => PositionState::Open,

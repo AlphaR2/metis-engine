@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploys the two programs and sets up their trust accounts on devnet or mainnet.
-# (A devnet DEMO, with short timers, uses devnet/00-build.sh .. 01-setup.sh instead: see DEVNET-RUNBOOK.md.)
+# (A devnet DEMO, with short timers, uses devnet/00-build.sh .. 01-setup.sh instead: see docs/devnet-setup.md.)
 #
 #   deploy/deploy.sh devnet|mainnet <step>
 #

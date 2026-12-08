@@ -480,7 +480,7 @@ mod tests {
         mk.status = MarketStatus::Cancelled as u8;
         mk.payout_pool = 30_150_000;
         let both = payout_atoms(&mk, 0, s).unwrap() + payout_atoms(&mk, 1, s).unwrap();
-        assert!(both <= 30_150_000 && both >= 30_150_000 - 2);
+        assert!((30_150_000 - 2..=30_150_000).contains(&both));
     }
 
     #[test]

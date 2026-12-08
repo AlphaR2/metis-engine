@@ -24,13 +24,23 @@ because a market's text does not fit beside the market in one packet:
 
 The text is checked against the program's limits before anyone is asked to sign.
 
-### Prices and the order books
+### The live stage (pm-AMM)
 
-After betting closes a market trades on its Manifest books. Its catalog price is the break-even
-probability of the cheapest ask; when nobody is selling a side, that side's price is `null` rather
-than a made-up number. A maker's deposited slices and resting asks count in `/v1/positions`
-(`open_orders`), and a claim withdraws whatever the maker has parked on the books in the same
-transaction (slices still offered in resting orders must be cancelled first).
+Once the event starts, the in-play keeper opens a pm-AMM market for the Metis market (id = the first 6
+bytes of the Metis address). The aggregator trusts it only if its authority is `METIS_INPLAY_AUTHORITY`
+and its collateral is the pool's own token. Then:
+
+- `GET /v1/markets/metis/{id}/live` reads the market from chain, with `extra.inplay` (price, time left,
+  result).
+- `POST /execution/orders` routes buys to pm-AMM, quoted with the program's own time decay.
+- `POST /execution/sells` with `venue_ref = "<market>:<side>"` builds **lock in profit**: it buys the
+  other side so the holder is paid the same whichever side wins.
+- `/v1/positions` lists live positions next to pool ones, and `POST /execution/claims` redeems them.
+
+`services/metis/inplay.rs` ports pm-AMM's pricing to Rust; its tests check quotes against the SDK.
+
+Manifest order books are also created at kickoff. Market buy/sell and limit orders are built
+(`orders.rs`, `limits.rs`) but the app does not show them yet.
 
 ## The `/v1` API: events
 
@@ -107,7 +117,7 @@ authority change or account reassignment. SOL may move only in rent-sized amount
 lamports per System instruction), the same bound the web client enforces. A refusal is logged at error level with the reason. If
 Jupiter starts using another program, add it to `ISSUER_PROGRAM`'s allowlist in `services/jupiter/service.rs` rather than
 loosening the check. **This has not yet been run against a live Jupiter order.** Before enabling execution,
-build one with `scripts/dry-run-order.sh` and confirm it passes; the guard fails closed, so a wrong
+build one and confirm it passes; the guard fails closed, so a wrong
 assumption shows up as a refused build, not a bad transaction. It cannot prove Jupiter's own program is
 honest: the cost and payout preview stays what the user approves.
 
@@ -227,11 +237,8 @@ with exactly the code it runs).
   it wins and `avg_price` is the break-even probability, so size times price is the amount staked
   and means the same thing as on venues whose every share pays $1. The catalog's `yes_price` /
   `no_price` are quoted for a stated bet size (`METIS_REFERENCE_USDC`, in `extra.price_basis_usdc`).
-- **Two phases.** Until betting closes, shares are bought from the program (`place_bet`). After
-  that the pot is final and holders trade on Manifest order books, one per outcome, created by the
-  program's `close_primary` at addresses derived from the market. The adapter prices buys and sells
-  by walking the real books in exact integer arithmetic (rounding against the trader), and builds a
-  single Manifest swap for either. A book holding *global* orders isn't routed.
+- **Two stages.** Until the event starts, shares are bought from the program (`place_bet`). After
+  that the pot is final and trading moves to the pm-AMM live market (see above).
 - **Every transaction is checked against the program, not just against our expectations.** The
   adapter's tests execute what it builds against the compiled core and Manifest programs in litesvm:
   a buy delivers exactly the quoted shares, a claim pays exactly the amount shown, a sale returns
@@ -245,7 +252,8 @@ with exactly the code it runs).
   here; the adapter's own tests run the same checks (unique ids, prices in [0, 1], close before
   resolve) against a mock RPC node serving real account bytes.
 
-Configuration: `METIS_RPC_URL`, `METIS_PROGRAM_ID`, `METIS_CONFIG`, `METIS_REFERENCE_USDC` (see
+Configuration: `METIS_RPC_URL`, `METIS_PROGRAM_ID`, `METIS_CONFIG`, `METIS_REFERENCE_USDC`,
+`METIS_INPLAY_AUTHORITY` (see
 `.env.example`). Build with `--features devnet` or `mainnet` so the default Config address matches
 the deployed program.
 
