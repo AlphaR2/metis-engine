@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# Creates demo fixtures and Metis markets (creator-seeded, 30 USDC seed each, demo USDC).
+# Creates demo fixtures and Metis markets (creator-seeded, with the Config's seed, in the configured quote mint).
 #
 #   03-markets.sh seed                         the standing board: 4 markets on 2 fixtures that stay open
 #   03-markets.sh live [lead_secs]             one fast market (default 330s to kickoff) for the live settle demo
-#   03-markets.sh backed [seed_usdc] [raise_secs]   one DBC-backed market: a crowd raises the seed on a Meteora curve
-#                                              (needs devnet/dbc.sh run first). Betting opens when the raise activates it.
 #   03-markets.sh one <matchId> <home> <away> <lead_secs> <condition> <question> <rubric_yes> <label_yes> <label_no>
 #
-# Betting stays open until (kickoff - 120s) in the demo build. Fixtures are MOCK matches: the result comes
+# Betting stays open until kickoff (close_primary then opens the order books). Fixtures are MOCK matches: the result comes
 # from the labelled mock provider (devnet/04-settle.sh), never from real football data.
 # The same question is also what you create on Panta (devnet/panta-create.sh) for the Fill Score pair.
 set -euo pipefail
@@ -58,20 +56,14 @@ one() {  # matchId home away lead condition question rubric_yes label_yes label_
     --question "$Q" --rubric-yes "$RY"
     --rubric-no "NO otherwise, after 90 minutes. Extra time and penalties do not count."
     --label-yes "$LY" --label-no "$LN" --league "Demo (mock match)")
-  if [ -n "${BACKED_SEED:-}" ]; then
-    local RES BMINT; RES=$("$ENGINE/devnet/dbc.sh" reserve "$NONCE" "$BACKED_SEED") || { echo "reserve failed: $RES"; exit 1; }
-    BMINT=$(echo "$RES" | python3 -I -c "import json,sys; print(json.loads(sys.stdin.read().strip().splitlines()[-1])['backerMint'])")
-    MARKET_OUT=$($OPS create-backed-market "${COMMON[@]}" --backer-mint "$BMINT" --seed "$BACKED_SEED" --raise-secs "${RAISE_SECS:-300}")
-  else
-    MARKET_OUT=$($OPS create-market "${COMMON[@]}")
-  fi
+  MARKET_OUT=$($OPS create-market "${COMMON[@]}")
   MARKET=$(echo "$MARKET_OUT" | awk '/^market:/{print $2}')
   [ -n "$MARKET" ] || { echo "create-market failed: $MARKET_OUT"; exit 1; }
   printf '%s\t%s\t%s\t%s\t%s\n' "$NONCE" "$MATCH" "$MARKET" "$COND" "$Q" >> "$LOG"
-  echo "market $MARKET  (nonce $NONCE, match $MATCH, kickoff $KICK, betting closes $((KICK - 120)))  $Q"
+  echo "market $MARKET  (nonce $NONCE, match $MATCH, kickoff $KICK, betting closes at kickoff)  $Q"
 }
 
-case ${1:?seed|live|backed|match|fixture|one} in
+case ${1:?seed|live|match|fixture|one} in
   seed)
     # Match ids are unique per run: the oracle account of a match is derived from its id, so a fixed id could
     # only ever be registered once (a second run would fail with oracle error 6002 "already exists").
@@ -95,19 +87,14 @@ case ${1:?seed|live|backed|match|fixture|one} in
   match)
     # 03-markets.sh match "<home>" "<away>" <kickoff unix seconds>
     # A market for a REAL match at its real kickoff, titled "Will <home> beat <away>?": type the same words on another venue and
-    # the aggregator lists the two side by side. The result still comes from the labelled mock feed (see /demo).
+    # the aggregator lists the two side by side. The result still comes from the labelled mock feed.
     HOME_T=${2:?home team}; AWAY_T=${3:?away team}; KICK_AT=${4:?kickoff unix seconds}
     LEAD=$(( KICK_AT - $(date +%s) )); [ $LEAD -ge 600 ] || { echo "kickoff must be at least 10 minutes away"; exit 1; }
     ID=$(( 94000000000 + $(date +%s) ))
     one $ID "$HOME_T" "$AWAY_T" $LEAD home-win "Will $HOME_T beat $AWAY_T?" "YES if $HOME_T lead after 90 minutes, stoppage time included." "$HOME_T win" "Draw or loss"
     echo "match market created for $HOME_T v $AWAY_T" ;;
   one) shift; one "$@" ;;
-  backed)
-    BACKED_SEED=${2:-30} RAISE_SECS=${3:-300}
-    ID=$(( 92000000000 + $(date +%s) ))
-    one $ID Nigeria Ghana $(( RAISE_SECS + 420 )) home-win "Will Nigeria beat Ghana? (crowd-seeded $ID)" "YES if Nigeria lead after 90 minutes, stoppage time included." "Nigeria win" "Draw or Ghana"
-    echo "back the raise with: devnet/dbc.sh back <market> <usdc>   |   settle it with: devnet/04-settle.sh $ID 2 0" ;;
-  *) echo "usage: 03-markets.sh seed|live|backed|match|fixture|one"; exit 2 ;;
+  *) echo "usage: 03-markets.sh seed|live|match|fixture|one"; exit 2 ;;
 esac
 # keepers read the watch file at start: restart them so they pick the new fixtures up
 if [ -z "$NO_RESTART" ] && [ -f "$RUN/keeper-1.pid" ]; then "$ENGINE/devnet/02-start.sh" >/dev/null && echo "keepers restarted"; fi

@@ -16,12 +16,12 @@ use crate::{
     amm::curve::virtual_liquidity_per_side,
     amm::{
         condition,
-        state::{MARKET_DISCRIMINATOR, Market, MarketStatus, SeedSource},
+        state::{MARKET_DISCRIMINATOR, Market, MarketStatus},
     },
     config::state::{CONFIG_DISCRIMINATOR, Config},
     constants::{
-        MARKET_SEED, MAX_BACKED_SEED, MAX_OUTCOMES, MAX_RAISE_SECS, MIN_RAISE_SECS, MIN_SEED,
-        OUTCOME_MINT_SEED, OUTCOME_UNRESOLVED, PRIMARY_WINDOW_SECS, QUOTE_DECIMALS, VAULT_SEED,
+        MARKET_SEED, MAX_OUTCOMES, OUTCOME_MINT_SEED, OUTCOME_UNRESOLVED, PRIMARY_WINDOW_SECS,
+        QUOTE_DECIMALS, VAULT_SEED,
     },
     error::MetisError,
     validation,
@@ -64,20 +64,7 @@ const _: () = assert!(core::mem::size_of::<InitializeMarketArgs>() == 48);
 // makes forgetting a compile error instead of a market with missing mints.
 const _: () = assert!(MAX_OUTCOMES == 2);
 
-// The account list below hardcodes one [mint, ata] pair per outcome. If
-// MAX_OUTCOMES ever goes up, this file must be edited by hand: add the extra
-// accounts to the pattern AND to the two arrays built from them. This assert
-// makes forgetting a compile error instead of a market with missing mints.
-const _: () = assert!(MAX_OUTCOMES == 2);
-
-/// What differs between a creator-seeded market and a DBC-backed one.
-pub(crate) struct Backed {
-    pub(crate) backer_mint: Address,
-    pub(crate) seed_target: u64,
-    pub(crate) raise_deadline: i64,
-}
-
-/// The arguments both variants share.
+/// The creation arguments create_market needs.
 pub(crate) struct Common {
     pub(crate) nonce: u64,
     pub(crate) num_outcomes: u8,
@@ -86,7 +73,7 @@ pub(crate) struct Common {
     pub(crate) platform: [u8; 32],
 }
 
-/// The accounts both variants create or read.
+/// The accounts creation creates or reads.
 pub(crate) struct Accounts<'a> {
     pub(crate) market: &'a AccountView,
     pub(crate) vault: &'a AccountView,
@@ -99,7 +86,7 @@ pub(crate) struct Accounts<'a> {
     pub(crate) outcome_mints: [&'a AccountView; MAX_OUTCOMES],
 }
 
-/// What the creator-seeded variant needs back from the shared part to finish its own work.
+/// What process_initialize_market needs back from create_market to mint and fund the seed.
 pub(crate) struct Created {
     pub(crate) seed_per_side: u64,
     pub(crate) seed_usdc: u64,
@@ -183,7 +170,7 @@ pub fn process_initialize_market(accounts: &mut [AccountView], data: &[u8]) -> P
         token_program,
         outcome_mints,
     };
-    let (state, created) = create_market(&accts, &common, None)?;
+    let (state, created) = create_market(&accts, &common)?;
     market.try_borrow_mut()?.copy_from_slice(bytes_of(&state));
 
     // The creator's seed shares, minted to them: this is what makes the stake a real position
@@ -221,8 +208,8 @@ pub fn process_initialize_market(accounts: &mut [AccountView], data: &[u8]) -> P
 }
 
 /// Everything creation does except moving the creator's seed: validates, creates the market, the
-/// vault and the outcome mints, and writes the market's state. `backed` is `Some` for a DBC raise.
-pub(crate) fn create_market(a: &Accounts, c: &Common, backed: Option<Backed>) -> Result<(Market, Created), ProgramError> {
+/// vault and the outcome mints, and returns the market's state.
+pub(crate) fn create_market(a: &Accounts, c: &Common) -> Result<(Market, Created), ProgramError> {
     let Accounts { market, vault, creator, quote_mint, config, oracle, system_program, token_program, outcome_mints } =
         a;
 
@@ -231,7 +218,7 @@ pub(crate) fn create_market(a: &Accounts, c: &Common, backed: Option<Backed>) ->
     validation::require_writable(creator, MetisError::AccountNotWritable)?;
     validation::require_writable(market, MetisError::AccountNotWritable)?;
     validation::require_writable(vault, MetisError::AccountNotWritable)?;
-    // Mints get created; in the creator-seeded variant they are also minted from.
+    // Mints get created, then minted from (the creator's seed shares).
     for mint in outcome_mints {
         validation::require_writable(mint, MetisError::AccountNotWritable)?;
     }
@@ -262,23 +249,8 @@ pub(crate) fn create_market(a: &Accounts, c: &Common, backed: Option<Backed>) ->
     let max_outcomes = dials.max_outcomes;
     let virtual_liquidity_multiple = dials.virtual_liquidity_multiple;
 
-    // What this market is seeded with, in USDC atoms: the Config stake for a creator-seeded
-    // market, or the raise's target for a backed one.
-    let seed_usdc = match &backed {
-        None => dials.market_init_fee,
-        Some(b) => {
-            if dials.dbc_backing_enabled != 1 {
-                return Err(MetisError::BackingDisabled.into());
-            }
-            if !(MIN_SEED..=MAX_BACKED_SEED).contains(&b.seed_target) {
-                return Err(MetisError::ConfigValueOutOfBounds.into());
-            }
-            if b.backer_mint == Address::default() {
-                return Err(MetisError::BackerMintInvalid.into());
-            }
-            b.seed_target
-        }
-    };
+    // What this market is seeded with, in USDC atoms: the creator's stake, set by Config.
+    let seed_usdc = dials.market_init_fee;
 
     // Anyone can create a market, so without this check a creator could price
     // their market in a worthless token they minted themselves.
@@ -314,30 +286,19 @@ pub(crate) fn create_market(a: &Accounts, c: &Common, backed: Option<Backed>) ->
         return Err(ProgramError::InvalidInstructionData);
     }
 
-    // Kickoff comes from the oracle, not the caller, and must be at least PRIMARY_WINDOW_SECS away.
-    //
-    // Betting closes that long BEFORE kickoff, so a market opened 2 hours before a 5-hour window
-    // would be born already closed - seed locked, nobody able to bet.
+    // Kickoff comes from the oracle, not the caller. Betting closes PRIMARY_WINDOW_SECS before it
+    // (zero: betting runs right up to kickoff), so primary_end must still be in the future - a
+    // market born at or past it would be closed from the start, seed locked, nobody able to bet.
     let now = Clock::get()?.unix_timestamp;
     let kickoff = oracle_state.kickoff();
 
-    if kickoff.checked_sub(now).ok_or(ProgramError::ArithmeticOverflow)? < PRIMARY_WINDOW_SECS {
+    if kickoff.checked_sub(now).ok_or(ProgramError::ArithmeticOverflow)? <= PRIMARY_WINDOW_SECS {
         return Err(MetisError::OracleNotScheduled.into());
     }
 
     let primary_end = kickoff
         .checked_sub(PRIMARY_WINDOW_SECS)
         .ok_or(ProgramError::ArithmeticOverflow)?;
-
-    // A raise must finish inside a bounded window, and before betting would close - a market that
-    // activates after primary_end would be born with nobody able to bet on it.
-    if let Some(b) = &backed {
-        let earliest = now.checked_add(MIN_RAISE_SECS).ok_or(ProgramError::ArithmeticOverflow)?;
-        let latest = now.checked_add(MAX_RAISE_SECS).ok_or(ProgramError::ArithmeticOverflow)?;
-        if b.raise_deadline < earliest || b.raise_deadline > latest || b.raise_deadline > primary_end {
-            return Err(MetisError::RaiseDeadlineInvalid.into());
-        }
-    }
 
     {
         // The curve counts shares in millionths, same as USDC. A mint with
@@ -435,13 +396,10 @@ pub(crate) fn create_market(a: &Accounts, c: &Common, backed: Option<Backed>) ->
     let virtual_per_side = virtual_liquidity_per_side(seed_per_side, virtual_liquidity_multiple)
         .ok_or(ProgramError::ArithmeticOverflow)?;
 
-    // Fill one slot per real outcome; any unused slots stay at 0. A backed market has no shares
-    // until activation mints its seed.
+    // Fill one slot per real outcome; any unused slots stay at 0.
     let mut outcome_shares = [0u64; MAX_OUTCOMES];
-    if backed.is_none() {
-        for slot in outcome_shares.iter_mut().take(set_outcome_size) {
-            *slot = seed_per_side;
-        }
+    for slot in outcome_shares.iter_mut().take(set_outcome_size) {
+        *slot = seed_per_side;
     }
 
     // Now give each outcome its own token. One SPL mint per outcome means a
@@ -490,27 +448,18 @@ pub(crate) fn create_market(a: &Accounts, c: &Common, backed: Option<Backed>) ->
 
     // Everything this program needs to remember about the market. Note
     // total_collected starts at the seed, which matches exactly what ends up in the vault - the
-    // two must always agree or the solvency check at settlement will fail. A backed market holds
-    // nothing yet, so it starts at zero and activation sets it.
-    let (status, seed_source, total_collected, seed_target, raise_deadline, backer_mint) = match &backed {
-        None => (MarketStatus::Open, SeedSource::Creator, seed_usdc, 0, 0, Address::default()),
-        Some(b) => (MarketStatus::Pending, SeedSource::DbcBackers, 0, b.seed_target, b.raise_deadline, b.backer_mint),
-    };
+    // two must always agree or the solvency check at settlement will fail.
     let market_state = Market {
         outcome_shares,
         virtual_per_side, //frozen in at creation, never changes for this market
-        total_collected,
+        total_collected: seed_usdc,
         fees_accrued: 0,
         payout_pool: 0,
         protocol_owed: 0,
         creator_owed: 0,
         platform_owed: 0,
-        backers_owed: 0,
         forfeited_creator_fees: 0,
         forfeited_at: 0,
-        seed_target,
-        backer_supply: 0,
-        raise_deadline,
         bet_close_ts: kickoff,
         primary_end,
         resolved_at: 0,
@@ -520,7 +469,6 @@ pub(crate) fn create_market(a: &Accounts, c: &Common, backed: Option<Backed>) ->
         fee_bps: dials.fee_bps,
         rake_bps: dials.rake_bps,
         fee_share_protocol_bps: dials.fee_share_protocol_bps,
-        fee_share_backers_bps: dials.fee_share_backers_bps,
         fee_share_creator_bps: dials.fee_share_creator_bps,
         fee_share_platform_bps: dials.fee_share_platform_bps,
         creator: *creator.address(),
@@ -528,16 +476,14 @@ pub(crate) fn create_market(a: &Accounts, c: &Common, backed: Option<Backed>) ->
         oracle: *oracle.address(),
         vault: *vault.address(),
         quote_mint: *quote_mint.address(),
-        backer_mint,
         discriminator: MARKET_DISCRIMINATOR,
         num_outcomes: c.num_outcomes,
-        status: status as u8,
+        status: MarketStatus::Open as u8,
         winning_outcome: OUTCOME_UNRESOLVED,
         bump: market_bump,
         condition_kind: c.condition_kind,
         condition_param: c.condition_param,
-        seed_source: seed_source as u8,
-        _padding: [0u8; 1],
+        _padding: [0u8; 4],
     };
     Ok((market_state, Created { seed_per_side, seed_usdc }))
 }

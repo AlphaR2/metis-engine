@@ -17,7 +17,8 @@ use rust_decimal::Decimal;
 
 use crate::errors::AdapterError;
 use crate::models::execution::{
-    BuyIntent, ClaimIntent, ConfirmOutcome, CreateMarketIntent, SellIntent, UnsignedTransaction,
+    BuyIntent, CancelOrdersIntent, ClaimIntent, ConfirmOutcome, CreateMarketIntent, LimitOrderIntent, SellIntent,
+    UnsignedTransaction,
 };
 use crate::models::position::Position;
 use crate::models::venue::{ListParams, MarketPage, VenueCapabilities, VenueMarket, VenueQuote};
@@ -91,6 +92,16 @@ pub trait VenueAdapter: Send + Sync {
     /// Builds a sell that exits a position before its market resolves.
     async fn build_sell(&self, _intent: &SellIntent) -> Result<UnsignedTransaction, AdapterError> {
         Err(AdapterError::Unsupported { venue: self.id(), action: "selling" })
+    }
+
+    /// Builds a resting limit order (bid or offer) on the venue's order book.
+    async fn build_limit_order(&self, _intent: &LimitOrderIntent) -> Result<UnsignedTransaction, AdapterError> {
+        Err(AdapterError::Unsupported { venue: self.id(), action: "limit orders" })
+    }
+
+    /// Builds the cancellation of a wallet's resting orders, returning what they held.
+    async fn build_cancel_orders(&self, _intent: &CancelOrdersIntent) -> Result<UnsignedTransaction, AdapterError> {
+        Err(AdapterError::Unsupported { venue: self.id(), action: "cancelling orders" })
     }
 
     /// Builds a claim for winnings or accrued creator fees.

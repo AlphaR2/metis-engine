@@ -41,11 +41,11 @@ fn a_market_takes_its_kickoff_from_the_oracle_and_snapshots_the_dials() {
     assert_eq!((market.fee_bps, market.rake_bps, market.dispute_secs), (25, 150, 1_800));
     assert_eq!(market.oracle, m.oracle.to_bytes().into());
     assert_eq!(market.status, MarketStatus::Open as u8);
-    assert_eq!(market.total_collected, MIN_SEED);
+    assert_eq!(market.total_collected, TEST_SEED);
     assert_eq!((market.fees_accrued, market.payout_pool), (0, 0));
 
     // The creator holds the seed, and it is all the real shares there are.
-    let s = symmetric_seed(MIN_SEED, 2);
+    let s = symmetric_seed(TEST_SEED, 2);
     assert_eq!(market.outcome_shares, [s, s]);
     assert_eq!(market.virtual_per_side, virtual_liquidity_per_side(s, VIRTUAL_LIQUIDITY_MULTIPLE).unwrap());
     for side in 0..2u8 {
@@ -53,7 +53,7 @@ fn a_market_takes_its_kickoff_from_the_oracle_and_snapshots_the_dials() {
         assert_eq!(token_balance(&svm, &outcome_ata(&m.market, &m.creator.pubkey(), side)), s);
         assert_eq!(mint_supply(&svm, &mint), s, "supply equals the recorded shares exactly");
     }
-    assert_eq!(token_balance(&svm, &m.vault), MIN_SEED, "the vault holds the seed");
+    assert_eq!(token_balance(&svm, &m.vault), TEST_SEED, "the vault holds the seed");
 }
 
 #[test]
@@ -77,17 +77,18 @@ fn a_market_cannot_be_created_on_a_match_that_has_started_finished_or_been_voide
 }
 
 #[test]
-fn a_market_needs_the_whole_primary_window_before_kickoff() {
+fn a_market_needs_some_betting_time_before_primary_end() {
     let (mut svm, config) = world();
     let now = current_clock_ts(&svm);
-    for (kickoff, ok) in [(now + PRIMARY_WINDOW_SECS - 1, false), (now + PRIMARY_WINDOW_SECS, true)] {
+    // primary_end = kickoff - PRIMARY_WINDOW_SECS must still be ahead, or the market is born closed.
+    for (kickoff, ok) in [(now + PRIMARY_WINDOW_SECS, false), (now + PRIMARY_WINDOW_SECS + 1, true)] {
         let (creator, ata) = funded_bettor(&mut svm, 100 * MIN_SEED);
         let oracle = oracle_account(&mut svm, kickoff);
         let (market, _) = market_pda(&creator.pubkey(), 0);
         let ix = ix_initialize_market(&creator.pubkey(), &ata, &market, &vault_pda(&market).0, 0, 2, HOME_WIN, 0, &config, &oracle);
         let result = send(&mut svm, ix, &creator, &[]);
         if ok {
-            result.expect("exactly the window is enough");
+            result.expect("one second of betting is enough");
         } else {
             assert_fails_with(result, MetisError::OracleNotScheduled);
         }
@@ -288,4 +289,66 @@ fn the_trade_cap_and_price_impact_ceiling_still_stop_an_oversized_bet() {
     );
     let under = depth / 100 - 1_000_000;
     send(&mut svm, ix_place_bet(&m.market, &m.vault, &whale.pubkey(), &whale_ata, 0, under, 0, &m.config), &whale, &[]).unwrap();
+}
+
+// ── Betting runs to kickoff, and a minimum-seeded market is usable ──────
+
+#[test]
+fn betting_runs_right_up_to_kickoff_and_stops_at_it() {
+    let (mut svm, config) = world();
+    let kickoff = default_close_ts(&svm);
+    let m = open_market_with_config(&mut svm, 0, kickoff, config);
+    assert_eq!(PRIMARY_WINDOW_SECS, 0);
+    assert_eq!(read_market(&svm, &m.market).primary_end, kickoff, "the primary window ends at kickoff");
+
+    let (alice, alice_ata) = funded_bettor(&mut svm, 1_000_000_000);
+    let place = |svm: &mut litesvm::LiteSVM| {
+        send(svm, ix_place_bet(&m.market, &m.vault, &alice.pubkey(), &alice_ata, 0, 1_000_000, 0, &m.config), &alice, &[])
+    };
+    set_clock(&mut svm, kickoff - 1);
+    place(&mut svm).expect("a bet one second before kickoff is accepted");
+    set_clock(&mut svm, kickoff);
+    assert_fails_with(place(&mut svm), MetisError::MarketClosed);
+}
+
+#[test]
+fn a_five_dollar_market_takes_a_single_ten_dollar_bet_at_the_default_dials() {
+    use metis_core::{
+        amm::curve::{cost, priced_shares, quote_buy},
+        config::state::ConfigDials,
+        constants::MAX_PRICE_IMPACT_BPS,
+    };
+    assert_eq!(MIN_SEED, 5_000_000, "the floor this test is about: a 5 USDC seed");
+    // The dials metis-ops config-init (and so devnet/01-setup.sh) applies by default: k =
+    // VIRTUAL_LIQUIDITY_MULTIPLE, the trade cap at its ceiling, a 0.50% fee and a 1% rake.
+    let dials = ConfigDials { market_init_fee: MIN_SEED, fee_bps: 50, rake_bps: 100, ..default_dials() };
+    assert_eq!(dials.virtual_liquidity_multiple, VIRTUAL_LIQUIDITY_MULTIPLE);
+    assert_eq!(dials.max_in_bps_of_vault, MAX_PRICE_IMPACT_BPS);
+
+    for side in 0..2u8 {
+        let mut svm = setup();
+        set_clock(&mut svm, 1_000_000);
+        let config = setup_with_dials(&mut svm, dials);
+        let kickoff = default_close_ts(&svm);
+        let m = open_market_with_config(&mut svm, 0, kickoff, config);
+        let before = read_market(&svm, &m.market);
+        assert_eq!(before.total_collected, 5_000_000);
+
+        // Headroom, worked out with the program's own functions: the bet's net amount is inside
+        // the trade cap, and its curve move is inside the price-impact ceiling.
+        let deposit = 10_000_000;
+        let net = deposit - fee_of(deposit, before.fee_bps);
+        let priced = priced_shares(&before.outcome_shares, before.virtual_per_side).unwrap();
+        let cap = cost(&priced) * dials.max_in_bps_of_vault as u128 / 10_000;
+        assert!(net as u128 <= cap, "net {net} over the trade cap {cap}");
+        let q = quote_buy(&priced, side as usize, net).unwrap();
+        assert!(q.price_impact_bps <= MAX_PRICE_IMPACT_BPS as u32, "impact {} over the ceiling", q.price_impact_bps);
+
+        let (bob, bob_ata) = funded_bettor(&mut svm, 1_000_000_000);
+        let shares = bet(&mut svm, &m, &bob, &bob_ata, side, deposit);
+        assert_eq!(shares, q.shares_received);
+        let after = read_market(&svm, &m.market);
+        assert_eq!(after.total_collected, 5_000_000 + net);
+        assert_eq!(token_balance(&svm, &m.vault), after.total_collected + after.fees_accrued);
+    }
 }

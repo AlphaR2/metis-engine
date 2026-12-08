@@ -25,7 +25,7 @@ if [ $YES = 1 ]; then
 fi
 TODO=0
 while read -r MARKET STATUS ORACLE CLOSE; do
-  case $STATUS in Open|Closed|Pending) ;; *) continue ;; esac
+  case $STATUS in Open|Closed) ;; *) continue ;; esac
   case $KEEP in *",$MARKET,"*) echo "keep    $MARKET ($STATUS)"; continue ;; esac
   TODO=$((TODO + 1))
   if [ $YES = 1 ]; then

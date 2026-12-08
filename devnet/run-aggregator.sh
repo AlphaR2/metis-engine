@@ -28,6 +28,8 @@ export ENABLED_VENUES=${ENABLED_VENUES:-$DEFAULT_VENUES}
 case ",$ENABLED_VENUES," in *,panta,*) [ -n "$panta_key" ] || { echo "panta is enabled but PANTA_API_KEY is not in aggregator/.env"; exit 1; } ;; esac
 export PANTA_API_KEY=$panta_key
 export METIS_RPC_URL=$RPC_URL METIS_PROGRAM_ID=$CORE METIS_CONFIG=$CFG
+# In-play (pm-AMM): the aggregator trusts only pm-AMM markets created by our keeper's key. A public address, not a secret.
+if [ -z "${METIS_INPLAY_AUTHORITY:-}" ] && [ -f "$D/inplay-keeper.json" ]; then export METIS_INPLAY_AUTHORITY=$(P inplay-keeper); fi
 export REFRESH_INTERVAL_SECS=${REFRESH_INTERVAL_SECS:-30}
 export PORT=${PORT:-8080}
 # The demo is about building and signing real transactions, so these default ON here whatever the .env

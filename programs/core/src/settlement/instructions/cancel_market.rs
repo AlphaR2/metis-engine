@@ -95,7 +95,6 @@ pub fn process_cancel_market(accounts: &mut [AccountView], _data: &[u8]) -> Prog
     m.protocol_owed = 0;
     m.creator_owed = 0;
     m.platform_owed = 0;
-    m.backers_owed = 0;
     m.status = MarketStatus::Cancelled as u8;
     m.resolved_at = now;
     Ok(())

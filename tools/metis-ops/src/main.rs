@@ -4,16 +4,11 @@
 //!   metis-ops attest        --program oracle|core --root <kp> --candidate <pubkey>
 //!   metis-ops config-init   --root-a <kp> --root-b <kp> --mint <pubkey> --treasury <pubkey>
 //!                           [--init-fee <atoms>] [--k <n>] [--dispute-secs <n>] [--fee-bps <n>]
-//!                           [--rake-bps <n>] [--max-in-bps <n>] [--dbc 0|1]
+//!                           [--rake-bps <n>] [--max-in-bps <n>]
 //!   metis-ops create-market --creator <kp> --mint <pubkey> --oracle <pubkey> --nonce <n>
 //!                           --condition home-win|away-win|draw|goals-over:<n>|both-score
 //!                           --question <t> --rubric-yes <t> --rubric-no <t> --label-yes <t>
 //!                           --label-no <t> [--category <t>] [--league <t>]
-//!   metis-ops create-backed-market  (create-market's flags, plus) --backer-mint <pk> --seed <usdc>
-//!                           --raise-secs <n> [--platform <pk>]   (opens a Pending, DBC-backed market)
-//!   metis-ops activate      --operator <kp> --market <pk>        (after the raise funded the vault)
-//!   metis-ops cancel-pending --signer <kp> --market <pk>
-//!   metis-ops claim-backer  --backer <kp> --market <pk> --mint <pk>
 //!   metis-ops bet           --bettor <kp> --market <pubkey> --mint <pubkey> --side 0|1 --usdc <n>
 //!   metis-ops claim|refund  --holder <kp> --market <pk> --mint <pk> --side 0|1
 //!   metis-ops creator-claim --creator <kp> --market <pk> --mint <pk>
@@ -24,7 +19,14 @@
 //!   metis-ops markets       (every market on chain: address, status, oracle)
 //!   metis-ops cancel-roots  --root-a <kp> --root-b <kp> --market <pk> --oracle <pk>   (two roots cancel an unsettled market)
 //!   metis-ops show          --market <pk>
-//!   metis-ops market-json   --market <pk>   (one line of JSON, for scripts)
+//!   metis-ops market-json   --market <pk>   (one line of JSON, for scripts such as tools/inplay-keeper)
+//!   metis-ops markets-json  (every market on chain, one JSON object per line: market-json's fields
+//!                           plus outcomeShares, virtualPerSide and numOutcomes)
+//!
+//! `yesPriceBps` (in both JSON commands) is the curve's current marginal YES price,
+//! `curve::probability_bps` over the priced shares (real + virtual): the same function place_bet's
+//! price-impact check uses. It is the AMM's own price, not the aggregator's size-dependent
+//! break-even quote.
 //!   metis-ops pubkey        --keypair <kp>   (prints that keypair's public address; the secret is never printed)
 //!   metis-ops addresses     (prints the program, config and authority addresses of this build)
 //!
@@ -146,12 +148,10 @@ async fn run(command: &str, args: Args) -> Result<(), String> {
                 rake_bps: args.num("rake-bps", 100)?,
                 max_in_bps_of_vault: args.num("max-in-bps", MAX_PRICE_IMPACT_BPS)?,
                 fee_share_protocol_bps: 4_000,
-                fee_share_backers_bps: 3_000,
-                fee_share_creator_bps: 2_000,
-            fee_share_platform_bps: 1_000,
+                fee_share_creator_bps: 5_000,
+                fee_share_platform_bps: 1_000,
                 max_outcomes: MAX_OUTCOMES as u8,
-                dbc_backing_enabled: args.num("dbc", 0u8)?,
-                _padding: [0; 4],
+                _padding: [0; 7],
             };
             let ix = config_init(&a.pubkey(), &b.pubkey(), dials, &args.key("mint")?, &args.key("treasury")?);
             println!("{}", send(&client, &[&a, &b], &[ix]).await?);
@@ -178,56 +178,6 @@ async fn run(command: &str, args: Args) -> Result<(), String> {
             let meta = set_metadata(&creator.pubkey(), &market, &text)?;
             println!("metadata set:   {}", send(&client, &[&creator], &[meta]).await?);
             println!("market:         {market}");
-        }
-        "create-backed-market" => {
-            let creator = args.keypair("creator")?;
-            let mint = args.key("mint")?;
-            let nonce: u64 = args.num("nonce", 0)?;
-            let (kind, param) = condition(args.get("condition")?)?;
-            let text = Text {
-                question: args.get("question")?,
-                rubric_yes: args.get("rubric-yes")?,
-                rubric_no: args.get("rubric-no")?,
-                label_yes: args.get("label-yes")?,
-                label_no: args.get("label-no")?,
-                category: args.opt("category").unwrap_or("Sports"),
-                league: args.opt("league").unwrap_or("Football"),
-            };
-            check_text(&text)?;
-            let seed: f64 = args.num("seed", 30.0)?;
-            let seed_atoms = (seed * 1_000_000.0).round() as u64;
-            let raise_secs: i64 = args.num("raise-secs", 1200)?;
-            let now = client.get_block_time(client.get_slot().await.map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())?;
-            let platform = args.opt("platform").map(|p| p.parse::<Pubkey>().map_err(|_| "--platform is not a valid address".to_string())).transpose()?.unwrap_or_default();
-            let market = market_address(&creator.pubkey(), nonce);
-            let open = initialize_backed_market(&creator.pubkey(), &mint, &args.key("oracle")?, nonce, kind, param, &platform, &args.key("backer-mint")?, seed_atoms, now + raise_secs);
-            println!("market created: {}", send(&client, &[&creator], &[open]).await?);
-            let meta = set_metadata(&creator.pubkey(), &market, &text)?;
-            println!("metadata set:   {}", send(&client, &[&creator], &[meta]).await?);
-            println!("market:         {market}");
-            println!("vault:          {}", vault_address(&market));
-            println!("raise deadline: {}", now + raise_secs);
-        }
-        "activate" => {
-            let op = args.keypair("operator")?;
-            let market = args.key("market")?;
-            let data = client.get_account_data(&market).await.map_err(|e| e.to_string())?;
-            let mk: metis_core::amm::state::Market = bytemuck::pod_read_unaligned(&data);
-            let backer_mint = Pubkey::new_from_array(mk.backer_mint.to_bytes());
-            println!("{}", send(&client, &[&op], &[activate_market(&op.pubkey(), &market, &backer_mint)]).await?);
-        }
-        "cancel-pending" => {
-            let who = args.keypair("signer")?;
-            println!("{}", send(&client, &[&who], &[cancel_pending_market(&who.pubkey(), &args.key("market")?)]).await?);
-        }
-        "claim-backer" => {
-            let backer = args.keypair("backer")?;
-            let market = args.key("market")?;
-            let data = client.get_account_data(&market).await.map_err(|e| e.to_string())?;
-            let mk: metis_core::amm::state::Market = bytemuck::pod_read_unaligned(&data);
-            let backer_mint = Pubkey::new_from_array(mk.backer_mint.to_bytes());
-            let ix = claim_backer(&backer.pubkey(), &market, &args.key("mint")?, &backer_mint);
-            println!("{}", send(&client, &[&backer], &[ix]).await?);
         }
         "bet" => {
             let bettor = args.keypair("bettor")?;
@@ -289,10 +239,7 @@ async fn run(command: &str, args: Args) -> Result<(), String> {
             println!("status:        {status}   winning outcome: {}", m.winning_outcome);
             println!("kickoff:       {}   primary_end: {}   resolved_at: {}", m.bet_close_ts, m.primary_end, m.resolved_at);
             println!("pot:           {}   fees accrued: {}   payout pool: {}", m.total_collected, m.fees_accrued, m.payout_pool);
-            if m.status == metis_core::amm::state::MarketStatus::Pending as u8 || m.seed_target > 0 {
-                println!("raise:         seed target {}   deadline {}   backer mint {}   backer supply {}", m.seed_target, m.raise_deadline, Pubkey::new_from_array(m.backer_mint.to_bytes()), m.backer_supply);
-            }
-            println!("owed:          protocol {}   creator {}   platform {}   backers {}   forfeited {}", m.protocol_owed, m.creator_owed, m.platform_owed, m.backers_owed, m.forfeited_creator_fees);
+            println!("owed:          protocol {}   creator {}   platform {}   forfeited {}", m.protocol_owed, m.creator_owed, m.platform_owed, m.forfeited_creator_fees);
             println!("shares:        yes {}   no {}", m.outcome_shares[0], m.outcome_shares[1]);
             for side in 0..2u8 {
                 let book = book_address(&market, side);
@@ -301,41 +248,45 @@ async fn run(command: &str, args: Args) -> Result<(), String> {
             }
         }
         "market-json" => {
-            // One line of JSON for scripts (the Meteora keeper reads this).
+            // One line of JSON for scripts (tools/inplay-keeper reads this).
             let market = args.key("market")?;
             let data = client.get_account_data(&market).await.map_err(|e| e.to_string())?;
             if data.len() != core::mem::size_of::<metis_core::amm::state::Market>() {
                 return Err("that account is not a market".into());
             }
             let m: metis_core::amm::state::Market = bytemuck::pod_read_unaligned(&data);
-            let pk = |a: &metis_core::amm::state::Market| Pubkey::new_from_array(a.vault.to_bytes());
-            println!(
-                "{}",
-                serde_json::json!({
-                    "market": market.to_string(),
-                    "status": m.status,
-                    "statusName": metis_core::amm::state::MarketStatus::try_from(m.status).map(|s| format!("{s:?}")).unwrap_or_default(),
-                    "seedSource": m.seed_source,
-                    "seedTarget": m.seed_target.to_string(),
-                    "raiseDeadline": m.raise_deadline,
-                    "betCloseTs": m.bet_close_ts,
-                    "primaryEnd": m.primary_end,
-                    "backerMint": Pubkey::new_from_array(m.backer_mint.to_bytes()).to_string(),
-                    "backerSupply": m.backer_supply.to_string(),
-                    "vault": pk(&m).to_string(),
-                    "creator": Pubkey::new_from_array(m.creator.to_bytes()).to_string(),
-                    "platform": Pubkey::new_from_array(m.platform.to_bytes()).to_string(),
-                    "oracle": Pubkey::new_from_array(m.oracle.to_bytes()).to_string(),
-                    "quoteMint": Pubkey::new_from_array(m.quote_mint.to_bytes()).to_string(),
-                    "totalCollected": m.total_collected.to_string(),
-                    "payoutPool": m.payout_pool.to_string(),
-                    "protocolOwed": m.protocol_owed.to_string(),
-                    "creatorOwed": m.creator_owed.to_string(),
-                    "platformOwed": m.platform_owed.to_string(),
-                    "backersOwed": m.backers_owed.to_string(),
-                    "winningOutcome": m.winning_outcome,
-                })
-            );
+            println!("{}", market_json(&market, &m, false));
+        }
+        "markets-json" => {
+            // Every market of this program, one JSON object per line. Filtered on chain by size and
+            // discriminator, so metadata, books and the config are never fetched.
+            use solana_rpc_client_api::{
+                config::{RpcAccountInfoConfig, RpcProgramAccountsConfig},
+                filter::{Memcmp, RpcFilterType},
+            };
+            use metis_core::amm::state::{MARKET_DISCRIMINATOR, Market};
+            let filters = vec![
+                RpcFilterType::DataSize(core::mem::size_of::<Market>() as u64),
+                RpcFilterType::Memcmp(Memcmp::new_raw_bytes(MARKET_DISCRIMINATOR_OFFSET, MARKET_DISCRIMINATOR.to_vec())),
+            ];
+            let config = RpcProgramAccountsConfig {
+                filters: Some(filters),
+                account_config: RpcAccountInfoConfig {
+                    encoding: Some(solana_account_decoder_client_types::UiAccountEncoding::Base64),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let rows = client
+                .get_program_ui_accounts_with_config(&core_program(), config)
+                .await
+                .map_err(|e| e.to_string())?;
+            for (address, account) in rows {
+                let Some(data) = account.data.decode() else { continue };
+                if let Ok(m) = bytemuck::try_pod_read_unaligned::<Market>(&data) {
+                    println!("{}", market_json(&address, &m, true));
+                }
+            }
         }
         "pause" => {
             let root = args.keypair("root")?;
@@ -371,6 +322,49 @@ async fn run(command: &str, args: Args) -> Result<(), String> {
         other => return Err(format!("unknown command '{other}'. See the header of tools/metis-ops/src/main.rs")),
     }
     Ok(())
+}
+
+/// Where `Market::discriminator` sits in the account data, for the on-chain memcmp filter.
+const MARKET_DISCRIMINATOR_OFFSET: usize = core::mem::offset_of!(metis_core::amm::state::Market, discriminator);
+
+/// The curve's current marginal YES price in basis points: `probability_bps` over the priced
+/// shares (real + virtual), the function place_bet's price-impact check is built on. Zero for a
+/// market whose shares can't be priced (never for a real one).
+fn yes_price_bps(m: &metis_core::amm::state::Market) -> u16 {
+    use metis_core::amm::curve::{cost, priced_shares, probability_bps};
+    priced_shares(&m.outcome_shares, m.virtual_per_side)
+        .and_then(|p| probability_bps(&p, 0, cost(&p)))
+        .map_or(0, |bps| bps.min(10_000) as u16)
+}
+
+/// One market as a line of JSON. `full` adds the curve state (`markets-json`).
+fn market_json(market: &Pubkey, m: &metis_core::amm::state::Market, full: bool) -> serde_json::Value {
+    let pk = |b: [u8; 32]| Pubkey::new_from_array(b).to_string();
+    let mut v = serde_json::json!({
+        "market": market.to_string(),
+        "status": m.status,
+        "statusName": metis_core::amm::state::MarketStatus::try_from(m.status).map(|s| format!("{s:?}")).unwrap_or_default(),
+        "betCloseTs": m.bet_close_ts,
+        "primaryEnd": m.primary_end,
+        "vault": pk(m.vault.to_bytes()),
+        "creator": pk(m.creator.to_bytes()),
+        "platform": pk(m.platform.to_bytes()),
+        "oracle": pk(m.oracle.to_bytes()),
+        "quoteMint": pk(m.quote_mint.to_bytes()),
+        "totalCollected": m.total_collected.to_string(),
+        "payoutPool": m.payout_pool.to_string(),
+        "protocolOwed": m.protocol_owed.to_string(),
+        "creatorOwed": m.creator_owed.to_string(),
+        "platformOwed": m.platform_owed.to_string(),
+        "winningOutcome": m.winning_outcome,
+        "yesPriceBps": yes_price_bps(m),
+    });
+    if full {
+        v["outcomeShares"] = serde_json::json!([m.outcome_shares[0].to_string(), m.outcome_shares[1].to_string()]);
+        v["virtualPerSide"] = m.virtual_per_side.to_string().into();
+        v["numOutcomes"] = m.num_outcomes.into();
+    }
+    v
 }
 
 #[tokio::main]

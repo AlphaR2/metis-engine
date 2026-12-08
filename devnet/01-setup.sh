@@ -9,6 +9,11 @@
 #                           ORACLE_KEYPAIR  target/deploy/oracle-keypair.json (default)
 #                           ROOT_A, ROOT_B  key files of TWO of the three root signers compiled into the programs
 #   NET=local             a validator from local-validator.sh; programs preloaded, throwaway keys, SOL by airdrop.
+#
+#   QUOTE_MINT            optional: an EXISTING 6-decimal stablecoin mint to denominate markets in (for example the
+#                         mUSDC devnet mint 3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ). Unset (the default), a demo
+#                         USDC mint is created here with the `faucet` key as its mint authority. With QUOTE_MINT set,
+#                         nothing is minted: the demo keys only get token accounts, and you fund them yourself.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 DONE=$D/done; mkdir -p "$DONE"
@@ -16,7 +21,7 @@ step() { [ -f "$DONE/$1" ]; }
 mark() { touch "$DONE/$1"; }
 
 # ── amounts (SOL) sent to each demo key; the deployer keeps the rest ─────────────────────────────
-declare -a FUND=( "operator 0.25" "creator 0.20" "reporter1 0.04" "reporter2 0.04" "bettor1 0.03" "bettor2 0.03" "treasury 0.005" "dbc-keeper ${DBC_KEEPER_SOL:-0.60}" "faucet ${FAUCET_SOL:-0.50}" )
+declare -a FUND=( "operator 0.25" "creator 0.20" "reporter1 0.04" "reporter2 0.04" "bettor1 0.03" "bettor2 0.03" "treasury 0.005" "faucet ${FAUCET_SOL:-0.50}" )
 ROOT_FUND=0.05   # each of root0 / root1 pays the fees of the trust-account transactions they sign (0.10 SOL)
 # Budget on devnet (2.5 SOL): core deploy needs ~2.30 SOL at its peak (1.15 stays), oracle ~0.82 at its peak (0.41 stays),
 # so deploy FIRST, then fund the demo keys from the ~0.94 left.
@@ -63,7 +68,7 @@ if [ "$NET" = devnet ] && ! step deploy; then
 fi
 
 # ── demo keys and funding ────────────────────────────────────────────────────────────────────────
-for n in operator reporter1 reporter2 creator bettor1 bettor2 maker treasury usdc-mint dbc-keeper faucet; do mkkey "$n"; done
+for n in operator reporter1 reporter2 creator bettor1 bettor2 maker treasury usdc-mint faucet; do mkkey "$n"; done
 if ! step funded; then
   for row in "${FUND[@]}"; do set -- $row
     solana transfer --from "$DEPLOYER" --fee-payer "$DEPLOYER" "$(P "$1")" "$2" --allow-unfunded-recipient -u "$RPC_URL" >/dev/null
@@ -78,16 +83,27 @@ if ! step funded_roots; then
   done; mark funded_roots
 fi
 
-# ── the demo USDC mint (6 decimals); a dedicated `faucet` key (not the deployer) is its mint authority ─
-MINT=$(P usdc-mint)
+# ── the quote mint ───────────────────────────────────────────────────────────────────────────────
+# Default: the demo USDC mint (6 decimals), with a dedicated `faucet` key (not the deployer) as its mint authority.
+# QUOTE_MINT=<address>: an existing mint instead (we hold no mint authority for it, so nothing is minted).
+if [ -n "${QUOTE_MINT:-}" ]; then
+  MINT=$QUOTE_MINT
+  DEC=$(spl-token display "$MINT" -u "$RPC_URL" | awk '/Decimals/{print $NF}')
+  [ "$DEC" = 6 ] || { echo "QUOTE_MINT $MINT has ${DEC:-unknown} decimals; the market program needs 6"; exit 5; }
+else
+  MINT=$(P usdc-mint)
+fi
 if ! step mint; then
-  spl-token create-token --decimals 6 "$D/usdc-mint.json" --fee-payer "$DEPLOYER" --mint-authority "$(P faucet)" -u "$RPC_URL" >/dev/null
+  [ -n "${QUOTE_MINT:-}" ] || spl-token create-token --decimals 6 "$D/usdc-mint.json" --fee-payer "$DEPLOYER" --mint-authority "$(P faucet)" -u "$RPC_URL" >/dev/null
   for n in creator bettor1 bettor2 maker treasury; do
-    spl-token create-account "$MINT" --owner "$(P $n)" --fee-payer "$DEPLOYER" -u "$RPC_URL" >/dev/null
+    spl-token create-account "$MINT" --owner "$(P $n)" --fee-payer "$DEPLOYER" -u "$RPC_URL" >/dev/null 2>&1 \
+      || spl-token account-info "$MINT" "$(P $n)" -u "$RPC_URL" >/dev/null   # already there is fine
   done
   mark mint
 fi
-if ! step minted; then
+if [ -n "${QUOTE_MINT:-}" ]; then
+  echo "QUOTE_MINT set: fund the creator (seeds markets), bettors and maker with $MINT yourself"
+elif ! step minted; then
   for row in "creator 2000" "bettor1 1000" "bettor2 1000" "maker 1000"; do set -- $row
     spl-token mint "$MINT" "$2" "$(ata "$(P "$1")")" --mint-authority "$D/faucet.json" --fee-payer "$DEPLOYER" -u "$RPC_URL" >/dev/null
   done; mark minted
@@ -110,7 +126,9 @@ if ! step attest_reporters; then
   done; done; mark attest_reporters
 fi
 if ! step config; then
-  $OPS config-init --root-a "$ROOT_A" --root-b "$ROOT_B" --mint "$MINT" --treasury "$(P treasury)" --dbc "${DBC:-1}" >/dev/null
+  # The dials are metis-ops config-init's defaults: a 5 USDC seed, k = 30, the trade cap at its 10% ceiling, a 0.50%
+  # fee, a 1% rake, revenue shared 40/50/10 protocol/creator/platform. A 5 USDC market takes a single 10 USDC bet.
+  $OPS config-init --root-a "$ROOT_A" --root-b "$ROOT_B" --mint "$MINT" --treasury "$(P treasury)" >/dev/null
   mark config
 fi
 if ! step attest_operator; then
@@ -118,5 +136,5 @@ if ! step attest_operator; then
   mark attest_operator
 fi
 
-echo; echo "setup done on $NET"; echo "mint (demo USDC): $MINT"; $OPS addresses
+echo; echo "setup done on $NET"; echo "quote mint: $MINT"; $OPS addresses
 echo "balances: deployer $(sol "$DEP") SOL, operator $(sol "$(P operator)") SOL"

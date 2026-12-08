@@ -11,8 +11,6 @@ pub enum MarketStatus {
     Closed = 2,
     Settled = 3,
     Cancelled = 4,
-    /// A DBC-backed market whose raise has not been activated yet: no bets, no seed shares.
-    Pending = 5,
 }
 
 impl MarketStatus {
@@ -21,8 +19,6 @@ impl MarketStatus {
     /// second time (unlike an oracle score re-send, a repeat settlement is a correctness risk,
     /// not a harmless retry).
     ///
-    ///   Pending ──activate──▶ Open               (the raise graduated and funded the vault)
-    ///   Pending ──cancel_pending──▶ Cancelled    (the raise missed its deadline; backers exit on the curve)
     ///   Open ──close_primary──▶ Closed
     ///   Open / Closed ──settle──▶ Settled        (terminal)
     ///   Open / Closed ──cancel──▶ Cancelled      (terminal)
@@ -37,8 +33,6 @@ impl MarketStatus {
                 | (Self::Closed, Self::Settled)
                 | (Self::Open, Self::Cancelled)
                 | (Self::Closed, Self::Cancelled)
-                | (Self::Pending, Self::Open)
-                | (Self::Pending, Self::Cancelled)
         )
     }
 }
@@ -53,21 +47,9 @@ impl TryFrom<u8> for MarketStatus {
             2 => Ok(MarketStatus::Closed),
             3 => Ok(MarketStatus::Settled),
             4 => Ok(MarketStatus::Cancelled),
-            5 => Ok(MarketStatus::Pending),
             _ => Err(ProgramError::InvalidAccountData),
         }
     }
-}
-
-/// How a market was seeded. Recorded so settlement knows who the seed's fee share belongs to.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SeedSource {
-    /// The creator paid the seed and holds the seed shares (the default, and the only mode
-    /// while Config.dbc_backing_enabled is off).
-    Creator = 0,
-    /// A DBC backer raise paid the seed; backers redeem against the seed shares.
-    DbcBackers = 1,
 }
 
 #[repr(C)]
@@ -85,30 +67,18 @@ pub struct Market {
     /// What winners share once settled (the pot minus the rake), or what holders are refunded
     /// once cancelled (everything in the vault, fees included). Zero before either.
     pub payout_pool: u64,
-    /// Set at settlement: what the protocol (the rake plus its share of fees) and the seed
-    /// holder (the rest of the fees) may sweep out of the vault. Paid by sweep_fees, never inside
+    /// Set at settlement: what the protocol (the rake plus its share of fees) and the creator
+    /// (who paid the seed) may sweep out of the vault. Paid by sweep_fees, never inside
     /// settlement itself - so a closed or hostile recipient account can't block anyone's claim.
     pub protocol_owed: u64,
     pub creator_owed: u64,
     /// The platform's cut of the revenue, owed once settled. Paid to `platform` by sweep_fees.
     pub platform_owed: u64,
-    /// The backers' cut, owed once settled on a DBC-backed market. Always zero on a
-    /// creator-seeded market, where the backers' share is folded into `creator_owed`.
-    pub backers_owed: u64,
     /// Bookkeeping for creator fees that went unclaimed past CREATOR_CLAIM_SECS and were forfeited
     /// to the treasury by two roots: how much, and when. Zero unless that happened. The same
     /// facts are in the forfeiting transaction's log, so they outlive the market's own account.
     pub forfeited_creator_fees: u64,
     pub forfeited_at: i64,
-    /// DBC-backed markets only (zero otherwise): the seed the raise must deliver into the vault
-    /// before the market may open, in USDC atoms.
-    pub seed_target: u64,
-    /// DBC-backed markets only: the backer token's supply when the market opened. Backers redeem
-    /// their share as `tokens burned / supply still outstanding`, so no per-backer state exists.
-    pub backer_supply: u64,
-    /// DBC-backed markets only: the raise must activate the market by this time or it may be
-    /// cancelled and backers sell back on the curve.
-    pub raise_deadline: i64,
     /// Kickoff, as a unix timestamp. Taken from the oracle at creation.
     pub bet_close_ts: i64,
     /// Betting stops here (kickoff - PRIMARY_WINDOW_SECS); after it, trading moves to the books.
@@ -124,7 +94,6 @@ pub struct Market {
     pub fee_bps: u16,
     pub rake_bps: u16,
     pub fee_share_protocol_bps: u16,
-    pub fee_share_backers_bps: u16,
     pub fee_share_creator_bps: u16,
     pub fee_share_platform_bps: u16,
     /// Creator of the market. Permissionless, anyone can create a market.
@@ -139,8 +108,6 @@ pub struct Market {
     pub vault: Address,
     /// The stablecoin this market is denominated in, snapshotted from Config.
     pub quote_mint: Address,
-    /// DBC-backed markets only: the backer token (the DBC base mint). All zeroes otherwise.
-    pub backer_mint: Address,
     pub discriminator: [u8; 8],
     /// How many of `outcome_shares` are in play. Always <= MAX_OUTCOMES.
     pub num_outcomes: u8,
@@ -154,12 +121,10 @@ pub struct Market {
     pub condition_kind: u8,
     /// Parameter for condition kinds that need one (e.g. the goal line). Zero otherwise.
     pub condition_param: u8,
-    /// SeedSource as u8.
-    pub seed_source: u8,
-    pub _padding: [u8; 1],
+    pub _padding: [u8; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<Market>() == 376);
+const _: () = assert!(core::mem::size_of::<Market>() == 312);
 const _: () = assert!(core::mem::align_of::<Market>() == 8);
 
 // ── Discriminators owned by this part
@@ -170,8 +135,6 @@ pub const INITIALIZE_MARKET: [u8; 8] = [35, 35, 189, 193, 155, 48, 170, 203];
 pub const PLACE_BET: [u8; 8] = [222, 62, 67, 220, 63, 166, 126, 33];
 pub const SET_METADATA: [u8; 8] = [78, 157, 75, 242, 151, 20, 121, 144];
 pub const CLOSE_PRIMARY: [u8; 8] = [82, 72, 216, 96, 241, 39, 119, 211];
-pub const INITIALIZE_BACKED_MARKET: [u8; 8] = [231, 227, 24, 84, 60, 60, 80, 227];
-pub const ACTIVATE_MARKET: [u8; 8] = [10, 26, 197, 116, 113, 99, 72, 89];
 
 // Tests for the market's on-chain layout. To see the printed output:
 //   cargo test -p metis-core --lib amm::state -- --nocapture
@@ -195,12 +158,8 @@ mod tests {
             protocol_owed: 0,
             creator_owed: 0,
             platform_owed: 0,
-            backers_owed: 0,
             forfeited_creator_fees: 0,
             forfeited_at: 0,
-            seed_target: 0,
-            backer_supply: 0,
-            raise_deadline: 0,
             bet_close_ts: 1_800_000_000,
             primary_end: 1_800_000_000 - crate::constants::PRIMARY_WINDOW_SECS,
             resolved_at: 0,
@@ -209,15 +168,13 @@ mod tests {
             fee_bps: 50,
             rake_bps: 100,
             fee_share_protocol_bps: 4_000,
-            fee_share_backers_bps: 3_000,
-            fee_share_creator_bps: 2_000,
+            fee_share_creator_bps: 5_000,
             fee_share_platform_bps: 1_000,
             creator: Default::default(),
             platform: Default::default(),
             oracle: Default::default(),
             vault: Default::default(),
             quote_mint: Default::default(),
-            backer_mint: Default::default(),
             discriminator: MARKET_DISCRIMINATOR,
             num_outcomes: 2,
             status: MarketStatus::Open as u8,
@@ -225,8 +182,7 @@ mod tests {
             bump: 254,
             condition_kind: 0,
             condition_param: 0,
-            seed_source: SeedSource::Creator as u8,
-            _padding: [0; 1],
+            _padding: [0; 4],
         };
         let bytes = bytes_of(&market);
         let recovered: &Market = from_bytes(bytes);
@@ -262,7 +218,6 @@ mod tests {
             (2, MarketStatus::Closed),
             (3, MarketStatus::Settled),
             (4, MarketStatus::Cancelled),
-            (5, MarketStatus::Pending),
         ] {
             let got = MarketStatus::try_from(n).unwrap();
             println!("status byte {n} -> {got:?}");
@@ -271,8 +226,8 @@ mod tests {
 
         // Anything outside the known set is rejected rather than silently
         // treated as some valid state.
-        println!("status byte 6 -> rejected (as it should be)");
-        assert!(MarketStatus::try_from(6).is_err());
+        println!("status byte 5 -> rejected (as it should be)");
+        assert!(MarketStatus::try_from(5).is_err());
     }
 
     // The exact set of legal transitions, checked exhaustively rather than spot-checked, since
@@ -281,15 +236,13 @@ mod tests {
     #[test]
     fn market_status_can_transition_to_is_exhaustive() {
         use MarketStatus::*;
-        let all = [Uninitialized, Open, Closed, Settled, Cancelled, Pending];
+        let all = [Uninitialized, Open, Closed, Settled, Cancelled];
         let legal = [
             (Open, Closed),
             (Open, Settled),
             (Closed, Settled),
             (Open, Cancelled),
             (Closed, Cancelled),
-            (Pending, Open),
-            (Pending, Cancelled),
         ];
 
         for from in all {

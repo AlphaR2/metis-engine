@@ -149,6 +149,10 @@ fn metis_adapter(config: &VenueConfig) -> Option<Arc<dyn VenueAdapter>> {
         program_id,
         config: metis_config,
         reference_deposit,
+        inplay_authority: match config.option("INPLAY_AUTHORITY") {
+            Some(text) => Some(text.parse().map_err(|_| tracing::error!("{}: INPLAY_AUTHORITY '{text}' is not a valid address", config.id)).ok()?),
+            None => None,
+        },
     })))
 }
 

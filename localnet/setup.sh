@@ -26,6 +26,6 @@ for n in creator bettor1 bettor2 maker; do
 done
 $OPS oracle-init --root $K/root0.json >/dev/null
 for who in reporter1 reporter2; do for r in root0 root1; do $OPS attest --program oracle --root $K/$r.json --candidate "$(P $who)" >/dev/null; done; done
-$OPS config-init --root-a $K/root0.json --root-b $K/root1.json --mint "$MINT" --treasury "$(P treasury)" --dbc "${DBC:-0}" >/dev/null
+$OPS config-init --root-a $K/root0.json --root-b $K/root1.json --mint "$MINT" --treasury "$(P treasury)" >/dev/null
 for r in root0 root1; do $OPS attest --program core --root $K/$r.json --candidate "$(P operator)" >/dev/null; done
 echo "setup done. mint=$MINT"; $OPS addresses

@@ -149,7 +149,7 @@ pub struct BuyQuote {
 /// through `price()`'s `f64` return. Returns `None` on overflow (share
 /// counts and costs realistic markets never approach) rather than wrapping
 /// or panicking, matching every other arithmetic step in this module.
-fn probability_bps(
+pub fn probability_bps(
     outcome_shares: &[u64; MAX_OUTCOMES],
     outcome_index: usize,
     curve_cost: u128,

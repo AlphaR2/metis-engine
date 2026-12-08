@@ -21,38 +21,29 @@ pub fn compute_payout(winning_shares: u64, pool: u64, all_winning_shares: u64) -
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RevenueSplit {
     pub protocol: u64,
-    pub backers: u64,
     pub creator: u64,
     pub platform: u64,
 }
 
 impl RevenueSplit {
     pub fn total(&self) -> u64 {
-        self.protocol + self.backers + self.creator + self.platform
+        self.protocol + self.creator + self.platform
     }
 }
 
-/// Splits `revenue` four ways by the market's snapshotted shares, given in basis points as
-/// `[protocol, backers, creator, platform]`.
+/// Splits `revenue` three ways by the market's snapshotted shares, given in basis points as
+/// `[protocol, creator, platform]`.
 ///
-/// Each of the other three is rounded down and the protocol takes the remainder, so the four
-/// always add up to exactly `revenue` and the rounding dust lands with the protocol, never in the
-/// vault. Two folds keep every atom paid to someone real:
-///   - a creator-seeded market has no backers, so the backers' share goes to the creator (who
-///     holds the seed);
-///   - a market with no platform leaves that share with the protocol.
-pub fn split_revenue(revenue: u64, shares_bps: [u16; 4], seed_is_creator: bool, has_platform: bool) -> RevenueSplit {
+/// The creator's and platform's legs are rounded down and the protocol takes the remainder, so the
+/// three always add up to exactly `revenue` and the rounding dust lands with the protocol, never in
+/// the vault. A market with no platform leaves that share with the protocol.
+pub fn split_revenue(revenue: u64, shares_bps: [u16; 3], has_platform: bool) -> RevenueSplit {
     let cut = |bps: u16| ((revenue as u128 * bps as u128) / crate::constants::BPS_DENOMINATOR as u128) as u64;
-    let mut backers = cut(shares_bps[1]);
-    let mut creator = cut(shares_bps[2]);
-    let platform = if has_platform { cut(shares_bps[3]) } else { 0 };
-    if seed_is_creator {
-        creator += backers;
-        backers = 0;
-    }
+    let creator = cut(shares_bps[1]);
+    let platform = if has_platform { cut(shares_bps[2]) } else { 0 };
     // The shares sum to at most 100%, so these cuts can never exceed the revenue.
-    let protocol = revenue - backers - creator - platform;
-    RevenueSplit { protocol, backers, creator, platform }
+    let protocol = revenue - creator - platform;
+    RevenueSplit { protocol, creator, platform }
 }
 
 // Tests for the pari-mutuel payout. To see the printed output:
@@ -163,57 +154,61 @@ mod tests {
         }
     }
 
-    // The four legs, on numbers small enough to check by hand: 1,000 of revenue at
-    // 40 / 30 / 20 / 10 percent.
+    // The three legs, on numbers small enough to check by hand: 1,000 of revenue at the default
+    // 40 / 50 / 10 percent.
     #[test]
-    fn revenue_splits_four_ways_and_adds_up() {
-        let s = split_revenue(1_000, [4_000, 3_000, 2_000, 1_000], false, true);
-        assert_eq!(s, RevenueSplit { protocol: 400, backers: 300, creator: 200, platform: 100 });
+    fn revenue_splits_three_ways_and_adds_up() {
+        let s = split_revenue(1_000, [4_000, 5_000, 1_000], true);
+        assert_eq!(s, RevenueSplit { protocol: 400, creator: 500, platform: 100 });
         assert_eq!(s.total(), 1_000);
-    }
-
-    // A creator-seeded market has no backers: their share is the creator's, not the protocol's.
-    #[test]
-    fn a_creator_seeded_market_folds_the_backers_share_into_the_creator() {
-        let s = split_revenue(1_000, [4_000, 3_000, 2_000, 1_000], true, true);
-        assert_eq!(s, RevenueSplit { protocol: 400, backers: 0, creator: 500, platform: 100 });
     }
 
     // No platform named at creation: that share stays with the protocol rather than vanishing.
     #[test]
     fn a_market_with_no_platform_leaves_its_share_with_the_protocol() {
-        let s = split_revenue(1_000, [4_000, 3_000, 2_000, 1_000], false, false);
-        assert_eq!(s, RevenueSplit { protocol: 500, backers: 300, creator: 200, platform: 0 });
+        let s = split_revenue(1_000, [4_000, 5_000, 1_000], false);
+        assert_eq!(s, RevenueSplit { protocol: 500, creator: 500, platform: 0 });
     }
 
-    // Rounding: the three smaller legs round down and the protocol takes whatever is left, so the
+    // Rounding: the two smaller legs round down and the protocol takes whatever is left, so the
     // legs add up to the revenue exactly, even when nothing divides evenly.
     #[test]
     fn rounding_dust_goes_to_the_protocol_and_nothing_is_lost() {
-        let s = split_revenue(7, [4_000, 3_000, 2_000, 1_000], false, true);
+        let s = split_revenue(7, [4_000, 5_000, 1_000], true);
         assert_eq!(s.total(), 7);
-        assert_eq!((s.backers, s.creator, s.platform), (2, 1, 0));
+        assert_eq!((s.creator, s.platform), (3, 0));
         assert_eq!(s.protocol, 4);
-        assert_eq!(split_revenue(0, [4_000, 3_000, 2_000, 1_000], false, true).total(), 0);
+        assert_eq!(split_revenue(0, [4_000, 5_000, 1_000], true).total(), 0);
+    }
+
+    // Conservation on awkward amounts: every atom of revenue lands in exactly one leg, with and
+    // without a platform, at the defaults and at the bounds.
+    #[test]
+    fn the_three_way_split_conserves_every_atom() {
+        for revenue in [0u64, 1, 2, 3, 9, 10, 11, 999, 1_001, 123_456_789, 10_000_000_007, u64::MAX / 2] {
+            for shares in [[4_000u16, 5_000, 1_000], [5_000, 5_000, 0], [0, 10_000, 0], [0, 0, 10_000], [3_333, 3_333, 3_334]] {
+                for has_platform in [true, false] {
+                    let s = split_revenue(revenue, shares, has_platform);
+                    assert_eq!(s.protocol + s.creator + s.platform, revenue, "{revenue} at {shares:?}, platform {has_platform}");
+                }
+            }
+        }
     }
 
     proptest! {
-        // For any revenue and any valid set of shares, in any seeding mode, the four legs add up
-        // to the revenue exactly, and the protocol never gets less than its stated share.
+        // For any revenue and any valid set of shares, the three legs add up to the revenue
+        // exactly, and the protocol never gets less than its stated share.
         #[test]
-        fn the_four_legs_always_add_up_to_the_revenue(
+        fn the_three_legs_always_add_up_to_the_revenue(
             revenue in 0u64..u64::MAX / 2,
             protocol in 0u16..=crate::constants::MAX_PROTOCOL_SHARE_BPS,
-            backers_fraction in 0u16..=100,
             creator_fraction in 0u16..=100,
-            seed_is_creator in proptest::bool::ANY,
             has_platform in proptest::bool::ANY,
         ) {
             let rest = 10_000 - protocol;
-            let backers = (rest as u32 * backers_fraction as u32 / 100) as u16;
-            let creator = ((rest - backers) as u32 * creator_fraction as u32 / 100) as u16;
-            let platform = rest - backers - creator;
-            let s = split_revenue(revenue, [protocol, backers, creator, platform], seed_is_creator, has_platform);
+            let creator = (rest as u32 * creator_fraction as u32 / 100) as u16;
+            let platform = rest - creator;
+            let s = split_revenue(revenue, [protocol, creator, platform], has_platform);
             prop_assert_eq!(s.total(), revenue);
             let floor = ((revenue as u128 * protocol as u128) / 10_000) as u64;
             prop_assert!(s.protocol >= floor, "protocol {} below its share {}", s.protocol, floor);
@@ -234,7 +229,6 @@ mod tests {
             rake_bps in 0u16..=crate::constants::MAX_RAKE_BPS,
             protocol_share in 0u16..=crate::constants::MAX_PROTOCOL_SHARE_BPS,
             platform_share in 0u16..=2_000,
-            seed_is_creator in proptest::bool::ANY,
             has_platform in proptest::bool::ANY,
             winner in 0usize..2,
             k in 0u64..=crate::constants::MAX_VIRTUAL_LIQUIDITY_MULTIPLE,
@@ -269,10 +263,10 @@ mod tests {
             // Settlement, exactly as the program does it.
             let rake = rake_of(pot, rake_bps);
             let payout_pool = pot - rake;
-            let split = split_revenue(rake + fees, [protocol_share, 3_000, 10_000 - protocol_share - 3_000 - platform_share, platform_share], seed_is_creator, has_platform);
-            prop_assert_eq!(split.total(), rake + fees, "the four legs must add up to the revenue exactly");
+            let split = split_revenue(rake + fees, [protocol_share, 10_000 - protocol_share - platform_share, platform_share], has_platform);
+            prop_assert_eq!(split.total(), rake + fees, "the three legs must add up to the revenue exactly");
             let protocol_owed = split.protocol;
-            let creator_owed = split.creator + split.backers + split.platform;
+            let creator_owed = split.creator + split.platform;
 
             let winners: Vec<u64> = holders.iter().filter(|(_, s)| *s == winner).map(|(n, _)| *n).collect();
             let paid: u64 = winners.iter().map(|n| compute_payout(*n, payout_pool, shares[winner])).sum();

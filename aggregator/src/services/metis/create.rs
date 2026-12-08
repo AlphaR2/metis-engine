@@ -3,9 +3,6 @@
 //!
 //!   step `create`   (default)  `initialize_market`: seeds the pot from the creator's USDC and
 //!                              opens betting. Returns `venue_ref = create:<market>`.
-//!                              With `venue_params.seed = "dbc"` it calls `initialize_backed_market`
-//!                              instead: the creator pays no seed, the market opens `Pending`, and a
-//!                              Meteora raise (`backer_mint`, `seed_usdc`, `raise_secs`) funds it.
 //!   step `metadata` (`market`) `set_metadata`: the text the catalog shows. Creator only, once.
 //!
 //! The kickoff comes from the oracle fixture (which must exist already, scheduled, and far enough
@@ -163,9 +160,6 @@ impl MetisAdapter {
             Pubkey::new_from_array(config_data.get(at..at + 32).and_then(|b| b.try_into().ok()).ok_or_else(|| bad("the config account is unreadable"))?)
         };
         let creator_usdc = associated_token_account(wallet, &quote_mint);
-        if param(params, "seed") == Some("dbc") {
-            return self.backed_create(intent, params, wallet, super::dbc::BackedCreate { market, vault, nonce, oracle, quote_mint, kind, line, min_seed: dials.market_init_fee }).await;
-        }
         let balance = self.rpc.account(&creator_usdc).await?.map(|d| super::chain::token_amount(&d)).unwrap_or(0);
         if balance < dials.market_init_fee {
             return Err(bad(format!(

@@ -2,7 +2,7 @@
 # Trading between holders on the real Manifest books, end to end through the aggregator.
 #   market -> crank opens the books -> a maker (bettor1) offers YES slices at 70c ->
 #   the aggregator quotes and builds a buy for bettor2 -> bettor2 signs and sends it ->
-#   bettor2 sells back into a bid. All before kickoff (the books are open for 120s on the localnet build).
+#   bettor2 sells back into a bid. The books open at kickoff (betting on the AMM runs until then).
 # Needs: validator + setup.sh done, the aggregator on :8080 (localnet build, METIS_RPC_URL pointing at it),
 # binaries built with `--features localnet` in $BIN (default target/ops2/debug).
 set -uo pipefail
@@ -15,7 +15,7 @@ api() { curl -s -H 'content-type: application/json' "$@"; }
 
 INFO=$(./localnet/new_market.sh $NONCE $MATCH 300 | tail -1); echo "$INFO"
 MARKET=$(echo "$INFO" | sed 's/.*market=\([^ ]*\).*/\1/'); KICK=$(echo "$INFO" | sed 's/.*kickoff=\([^ ]*\).*/\1/')
-echo "kickoff in $(( KICK - $(date +%s) ))s; books open at kickoff-120"
+echo "kickoff in $(( KICK - $(date +%s) ))s; books open at kickoff"
 RUST_LOG=info KEEPER_KEYPAIR=$K/operator.json KEEPER_POLL_SECS=3 $BIN/oracle-keeper crank > localnet/crank-manifest.log 2>&1 &
 CRANK=$!
 until [[ "$($OPS show --market $MARKET 2>/dev/null)" == *"book 0:"*"(created)"* ]]; do sleep 2; done; echo "books created at $(date +%s)"

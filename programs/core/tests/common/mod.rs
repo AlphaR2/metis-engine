@@ -233,25 +233,28 @@ pub fn setup_with_config(svm: &mut LiteSVM) -> Pubkey {
 }
 
 pub fn setup_with_config_limits(svm: &mut LiteSVM, max_in_bps_of_vault: u16) -> Pubkey {
-    setup_with_config_fee(svm, MIN_SEED, max_in_bps_of_vault)
+    setup_with_config_fee(svm, TEST_SEED, max_in_bps_of_vault)
 }
+
+/// The seed most scenarios open their markets with: 30 USDC, deep enough for the $20-$40 bets they
+/// place. The program's floor (MIN_SEED, 5 USDC) has its own tests.
+pub const TEST_SEED: u64 = 30_000_000;
+const _: () = assert!(TEST_SEED >= MIN_SEED);
 
 // Valid dials at their gentlest setting. Tests that care about one dial change just that field.
 pub fn default_dials() -> ConfigDials {
     ConfigDials {
-        market_init_fee: MIN_SEED,
+        market_init_fee: TEST_SEED,
         virtual_liquidity_multiple: VIRTUAL_LIQUIDITY_MULTIPLE,
         dispute_secs: MIN_DISPUTE_SECS,
         fee_bps: 0,
         rake_bps: 0,
         max_in_bps_of_vault: MAX_PRICE_IMPACT_BPS,
         fee_share_protocol_bps: 4_000,
-        fee_share_backers_bps: 3_000,
-        fee_share_creator_bps: 2_000,
+        fee_share_creator_bps: 5_000,
         fee_share_platform_bps: 1_000,
         max_outcomes: MAX_OUTCOMES as u8,
-        dbc_backing_enabled: 0,
-        _padding: [0; 4],
+        _padding: [0; 7],
     }
 }
 
@@ -297,14 +300,13 @@ pub fn current_clock_ts(svm: &LiteSVM) -> i64 {
     svm.get_sysvar::<solana_sdk::clock::Clock>().unix_timestamp
 }
 
-// A kickoff time that leaves the full primary window plus an hour of betting.
-// initialize_market rejects anything closer than PRIMARY_WINDOW_SECS, so tests
-// can't just use "now + 60" any more.
+// A kickoff time that leaves the primary window plus an hour of betting.
+// initialize_market rejects a kickoff whose primary_end has already passed.
 pub fn default_close_ts(svm: &LiteSVM) -> i64 {
     current_clock_ts(svm) + PRIMARY_WINDOW_SECS + 3600
 }
 
-// Betting stops PRIMARY_WINDOW_SECS before kickoff, so this is when the AMM
+// Betting stops PRIMARY_WINDOW_SECS before kickoff (zero: at kickoff), so this is when the AMM
 // actually shuts — the timestamp tests advance past to prove bets get rejected.
 pub fn primary_end_of(bet_close_ts: i64) -> i64 {
     bet_close_ts - PRIMARY_WINDOW_SECS
@@ -577,12 +579,10 @@ pub fn ix_update_config_critical(
     second_root: &Pubkey,
     quote_mint: &Pubkey,
     treasury: &Pubkey,
-    dbc_config: &Pubkey,
 ) -> Instruction {
     let args = UpdateConfigCriticalArgs {
         quote_mint: quote_mint.to_bytes().into(),
         treasury: treasury.to_bytes().into(),
-        dbc_config: dbc_config.to_bytes().into(),
     };
     let mut data = metis_core::config::state::UPDATE_CONFIG_CRITICAL.to_vec();
     data.extend_from_slice(bytes_of(&args));
@@ -1143,159 +1143,5 @@ pub fn ix_forfeit_creator_fees(
             AccountMeta::new_readonly(token_program_id(), false),
         ],
         data: metis_core::settlement::state::FORFEIT_CREATOR_FEES.to_vec(),
-    }
-}
-
-// ── DBC-backed markets ───────────────────────────────────────────────────
-
-/// Writes an SPL mint with no mint or freeze authority and the given supply, standing in for what
-/// a Meteora DBC base mint looks like once its pool has been created with an immutable authority
-/// option (verified against a real DBC pool on a local validator).
-pub fn set_final_mint(svm: &mut LiteSVM, mint: &Pubkey, supply: u64) {
-    svm.set_account(
-        *mint,
-        Account { lamports: 1_000_000_000, data: pack_mint(None, supply, QUOTE_DECIMALS), owner: token_program_id(), executable: false, rent_epoch: 0 },
-    )
-    .expect("write backer mint");
-}
-
-/// Writes a mint that STILL has a mint authority (an unfinished raise).
-pub fn set_mint_with_authority(svm: &mut LiteSVM, mint: &Pubkey, authority: &Pubkey, supply: u64) {
-    svm.set_account(
-        *mint,
-        Account { lamports: 1_000_000_000, data: pack_mint(Some(authority), supply, QUOTE_DECIMALS), owner: token_program_id(), executable: false, rent_epoch: 0 },
-    )
-    .expect("write backer mint");
-}
-
-/// Gives `owner` `amount` of `mint` in their associated account.
-pub fn set_token_balance(svm: &mut LiteSVM, mint: &Pubkey, owner: &Pubkey, amount: u64) -> Pubkey {
-    let account = ata(owner, mint);
-    svm.set_account(
-        account,
-        Account {
-            lamports: svm.minimum_balance_for_rent_exemption(TOKEN_ACCOUNT_LEN),
-            data: pack_token_account(mint, owner, amount),
-            owner: token_program_id(),
-            executable: false,
-            rent_epoch: 0,
-        },
-    )
-    .expect("write token account");
-    account
-}
-
-/// Sets the amount held by an existing token account (the vault, as the raise would fund it).
-pub fn set_vault_amount(svm: &mut LiteSVM, vault: &Pubkey, amount: u64) {
-    let mut a = svm.get_account(vault).expect("vault exists");
-    a.data[64..72].copy_from_slice(&amount.to_le_bytes());
-    svm.set_account(*vault, a).expect("write vault");
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn ix_initialize_backed_market(
-    creator: &Pubkey,
-    market: &Pubkey,
-    vault: &Pubkey,
-    nonce: u64,
-    condition_kind: u8,
-    condition_param: u8,
-    config: &Pubkey,
-    oracle: &Pubkey,
-    platform: [u8; 32],
-    backer_mint: &Pubkey,
-    seed_target: u64,
-    raise_deadline: i64,
-) -> Instruction {
-    let args = metis_dbc::InitializeBackedMarketArgs {
-        nonce,
-        num_outcomes: 2,
-        condition_kind,
-        condition_param,
-        _padding: [0u8; 5],
-        platform,
-        backer_mint: backer_mint.to_bytes(),
-        seed_target,
-        raise_deadline,
-    };
-    let mut data = metis_core::amm::state::INITIALIZE_BACKED_MARKET.to_vec();
-    data.extend_from_slice(bytes_of(&args));
-    let (mint_0, _) = outcome_mint_pda(market, 0);
-    let (mint_1, _) = outcome_mint_pda(market, 1);
-    Instruction {
-        program_id: program_id(),
-        accounts: vec![
-            AccountMeta::new(*market, false),
-            AccountMeta::new(*vault, false),
-            AccountMeta::new(*creator, true),
-            AccountMeta::new_readonly(usdc_mint(), false),
-            AccountMeta::new_readonly(*config, false),
-            AccountMeta::new_readonly(*oracle, false),
-            AccountMeta::new_readonly(solana_system_interface::program::ID, false),
-            AccountMeta::new_readonly(token_program_id(), false),
-            AccountMeta::new(mint_0, false),
-            AccountMeta::new(mint_1, false),
-        ],
-        data,
-    }
-}
-
-pub fn ix_activate_market(market: &Pubkey, vault: &Pubkey, operator: &Pubkey, config: &Pubkey, backer_mint: &Pubkey) -> Instruction {
-    let (mint_0, _) = outcome_mint_pda(market, 0);
-    let (mint_1, _) = outcome_mint_pda(market, 1);
-    Instruction {
-        program_id: program_id(),
-        accounts: vec![
-            AccountMeta::new(*market, false),
-            AccountMeta::new_readonly(*vault, false),
-            AccountMeta::new(*operator, true),
-            AccountMeta::new_readonly(*config, false),
-            AccountMeta::new_readonly(*backer_mint, false),
-            AccountMeta::new(mint_0, false),
-            AccountMeta::new(mint_1, false),
-            AccountMeta::new(ata(market, &mint_0), false),
-            AccountMeta::new(ata(market, &mint_1), false),
-            AccountMeta::new_readonly(solana_system_interface::program::ID, false),
-            AccountMeta::new_readonly(token_program_id(), false),
-            AccountMeta::new_readonly(ata_program_id(), false),
-            AccountMeta::new_readonly(delegate_pda(operator), false),
-        ],
-        data: metis_core::amm::state::ACTIVATE_MARKET.to_vec(),
-    }
-}
-
-pub fn ix_claim_backer(market: &Pubkey, vault: &Pubkey, backer: &Pubkey, backer_quote_ata: &Pubkey, backer_mint: &Pubkey) -> Instruction {
-    let (mint_0, _) = outcome_mint_pda(market, 0);
-    let (mint_1, _) = outcome_mint_pda(market, 1);
-    Instruction {
-        program_id: program_id(),
-        accounts: vec![
-            AccountMeta::new(*market, false),
-            AccountMeta::new(*vault, false),
-            AccountMeta::new_readonly(*backer, true),
-            AccountMeta::new(*backer_quote_ata, false),
-            AccountMeta::new_readonly(usdc_mint(), false),
-            AccountMeta::new(*backer_mint, false),
-            AccountMeta::new(ata(backer, backer_mint), false),
-            AccountMeta::new(mint_0, false),
-            AccountMeta::new(mint_1, false),
-            AccountMeta::new(ata(market, &mint_0), false),
-            AccountMeta::new(ata(market, &mint_1), false),
-            AccountMeta::new_readonly(token_program_id(), false),
-        ],
-        data: metis_core::settlement::state::CLAIM_BACKER.to_vec(),
-    }
-}
-
-pub fn ix_cancel_pending_market(market: &Pubkey, config: &Pubkey, signer: &Pubkey) -> Instruction {
-    Instruction {
-        program_id: program_id(),
-        accounts: vec![
-            AccountMeta::new(*market, false),
-            AccountMeta::new_readonly(*config, false),
-            AccountMeta::new_readonly(*signer, true),
-            AccountMeta::new_readonly(delegate_pda(signer), false),
-        ],
-        data: metis_core::settlement::state::CANCEL_PENDING_MARKET.to_vec(),
     }
 }

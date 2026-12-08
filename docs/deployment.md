@@ -6,13 +6,13 @@ own Railway project.
 ## The picture
 
 ```
-GitHub repo "metis-engine"  ──►  Railway service 1: metis-worker   (oracle + crank + Open Pool + faucet + status)
+GitHub repo "metis-engine"  ──►  Railway service 1: metis-worker   (oracle reporters + crank + mock feeds)
                             └─►  Railway service 2: metis-api      (the aggregator: board, quotes, Fill Score)
 GitHub repo "Metis-Markets" ──►  Vercel: the website
 ```
 
-The website talks to the two Railway services. The two Railway services talk to Solana devnet (and the API talks to
-Panta on mainnet). Your programs are already deployed on devnet.
+The website talks to the API service. Both Railway services talk to Solana devnet (and the API talks to Panta on
+mainnet). The worker has no HTTP endpoint: it only runs background processes. Your programs are already deployed on devnet.
 
 ---
 
@@ -20,10 +20,11 @@ Panta on mainnet). Your programs are already deployed on devnet.
 
 These use your private keys, so they happen on your machine and nothing is shared.
 
-### 1.1 Give the demo USDC mint to a separate "faucet" key
+### 1.1 Give the demo USDC mint to a separate "faucet" key (demo mint only)
 
-Why: the website's "Get demo USDC" button must mint tokens. The server must not hold your deployer key (that key can
-upgrade your programs), so the mint authority moves to a new key that can do nothing else.
+Skip this if `devnet/01-setup.sh` ran with `QUOTE_MINT` set (an existing stablecoin such as mUSDC): there is no mint
+authority of ours to move. Otherwise: `devnet/mint-to.sh` mints demo tokens to testers' wallets, and it should not need
+your deployer key (that key can upgrade your programs), so the mint authority moves to a new key that can do nothing else.
 
 Open a terminal in `metis-engine/` and run, with your own paths:
 
@@ -44,8 +45,8 @@ text file that you paste into Railway.
 devnet/pack-secrets.sh
 ```
 
-This creates `devnet/keys-devnet/secrets.b64`. It contains the operator, reporters, creator, bettors, treasury, mint,
-Meteora keeper and faucet keys. It does **not** contain your roots, guardian or deployer. You'll copy its contents
+This creates `devnet/keys-devnet/secrets.b64`. It contains the operator, reporters, creator, bettors, treasury, mint
+and faucet keys. It does **not** contain your roots, guardian or deployer. You'll copy its contents
 in Part 3, then delete it.
 
 ### 1.3 Look up two values you'll paste later
@@ -66,7 +67,7 @@ In GitHub Desktop (or `git status`), look at the list of changed files. You must
 `devnet/keys-devnet/…`, `target/…`, `aggregator/.env`, `localnet/keys/…`, anything ending in `-keypair.json`, or
 `.env.local` in the website. They are all already ignored, so they should not appear; this check is your safety net.
 
-You **do** need these in `metis-engine`: `Dockerfile`, `Dockerfile.worker`, the whole `devnet/` folder, `dbc/`,
+You **do** need these in `metis-engine`: `Dockerfile`, `Dockerfile.worker`, the whole `devnet/` folder,
 `authority/src/network.rs` (it holds your four **public** root/guardian addresses, and the build compiles them in),
 `Cargo.lock`, and the `programs`, `tools`, `aggregator` folders. 
 
@@ -87,23 +88,18 @@ If either repo is public, remember that the code is then public. The keys are no
    (Alternative: add a variable `RAILWAY_DOCKERFILE_PATH` = `Dockerfile.worker`.)
 4. **Volumes** (right-click on the canvas, or the service's Volumes tab) → add a volume, **Mount Path** `/data`.
    This keeps the keys and the demo's state when the service restarts.
-5. **Variables** → add these four:
+5. **Variables** → add these two:
 
    | Name | Value | Where it comes from |
    |---|---|---|
    | `METIS_KEYS_B64` | the whole contents of `devnet/keys-devnet/secrets.b64` | Open that file in a text editor, select all, copy, paste. It is one very long line. |
    | `RPC_URL` | your Helius devnet URL | Your Helius dashboard |
-   | `DEMO_TOKEN` | a password you choose | You. You'll type it on the `/demo` page. |
-   | `CORS_ORIGIN` | leave out for now | You'll add it in Part 6 |
-   | `FOOTBALL_DATA_API_KEY` | optional: a football-data.org token | Lets `/demo` list real upcoming matches (real teams and kickoff times) to build demo markets on. Without it that list is simply hidden. |
 
-6. **Settings → Networking → Generate Domain.** Railway gives an address like `metis-worker-production.up.railway.app`.
-   Copy it. This is your **worker URL**.
-7. Railway builds and deploys by itself. The first build takes several minutes (it compiles Rust).
-   Watch **Deployments → View logs**.
-8. When it is running, open `https://<worker URL>/status` in your browser. Expect:
-   `"ok":true` and `crank`, `keeper-1`, `keeper-2`, `mock-1`, `mock-2` all `true`.
-9. Now delete `devnet/keys-devnet/secrets.b64` from your computer. It has served its purpose.
+6. Railway builds and deploys by itself. The first build takes several minutes (it compiles Rust).
+   Watch **Deployments → View logs**. The worker needs no domain: it serves nothing over HTTP.
+7. When it is running, the log shows the keepers, the crank and the mock providers starting, and no
+   `died: restarting the set` lines after that.
+8. Now delete `devnet/keys-devnet/secrets.b64` from your computer. It has served its purpose.
 
 If the build fails, read the last 40 lines of the deployment log: the cause is almost always a missing variable or a wrong Dockerfile path.
 
@@ -140,7 +136,6 @@ If the build fails, read the last 40 lines of the deployment log: the cause is a
    | Name | Value |
    |---|---|
    | `NEXT_PUBLIC_API_URL` | `https://<API URL>` (no slash at the end) |
-   | `NEXT_PUBLIC_DBC_KEEPER_URL` | `https://<worker URL>` |
    | `NEXT_PUBLIC_DEVNET_USDC_MINT` | the `MINT=` value from `state.env` |
    | `NEXT_PUBLIC_METIS_CLUSTER` | `devnet` |
    | `NEXT_PUBLIC_PANTA_CLUSTER` | `mainnet-beta` |
@@ -154,28 +149,28 @@ If the build fails, read the last 40 lines of the deployment log: the cause is a
 
 ## Part 6. Tell the backend which website may talk to it
 
-In Railway, add this variable to **both** services (metis-worker and metis-api):
+In Railway, add this variable to the **metis-api** service:
 
 | Name | Value |
 |---|---|
 | `CORS_ORIGIN` | `https://<your Vercel address>` (exactly as in the browser bar, no slash at the end) |
 
-Each service restarts on its own. Then open `https://<your Vercel address>/status`.
-Every row should be green, and the four programs should link to the Solana Explorer.
+The service restarts on its own. Then open `https://<your Vercel address>/status`: it shows the API's `/health`
+(every venue it serves and whether it is up).
 
 ---
 
-## Part 7. Put the demo on the board (all in the browser)
+## Part 7. Put the demo on the board
 
-1. Open `https://<your Vercel address>/demo`. Type your `DEMO_TOKEN`.
-2. Press **Create the standing board** and wait about a minute. The Events page now has 4 markets.
-3. Press **Create an Open Pool market**.
-4. Install a Solana wallet extension, switch it to **Devnet**, connect it on the site.
-5. Press **Get demo USDC (devnet)**. Back the Open Pool market until its bar fills. When it fills,
-   betting opens (about 30 seconds later).
-6. Place a bet.
-7. On `/demo`, under **Play a match**, press **Play to full time (mock)** for that match. After about a minute
-   the market settles. Claim in **Portfolio**.
+The markets and fixtures are created on the worker, so its keepers watch them. Open a shell on it (Railway → the
+metis-worker service → **⋯ → Shell**, or `railway ssh`) and run:
+
+1. `devnet/03-markets.sh seed` and wait about a minute. The Events page now has 4 markets.
+2. Install a Solana wallet extension, switch it to **Devnet**, connect it on the site, and hold some of the quote
+   token (the demo USDC: `devnet/mint-to.sh <wallet> <amount>` from your own machine; mUSDC: its own faucet).
+3. Place a bet. Betting runs until kickoff; then the crank opens the order books.
+4. To finish a match: `devnet/04-settle.sh <match id> <home goals> <away goals>` on the worker (the match ids are in
+   `$DEMO_KEYS/run/fixtures.tsv`). After the dispute window the market settles. Claim in **Portfolio**.
 
 ## Part 8. Panta (video 1)
 

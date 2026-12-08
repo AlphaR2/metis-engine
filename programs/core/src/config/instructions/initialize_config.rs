@@ -96,7 +96,6 @@ pub fn process_initialize_config(accounts: &mut [AccountView], data: &[u8]) -> P
         root,
         quote_mint: args.quote_mint,
         treasury: args.treasury,
-        dbc_config: Address::default(),
         discriminator: CONFIG_DISCRIMINATOR,
         bump: config_bump,
         _padding: [0; 5],

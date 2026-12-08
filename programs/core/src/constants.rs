@@ -21,28 +21,16 @@ pub const OUTCOME_UNRESOLVED: u8 = u8::MAX; // highest u8 value, used as "no win
 
 /// Hardcoded floor on Config.market_init_fee, the creator's seed. Config may raise the seed,
 /// never lower it below this.
-pub const MIN_SEED: u64 = 30_000_000; // 30 USDC (6 decimals), no max
+pub const MIN_SEED: u64 = 5_000_000; // 5 USDC (6 decimals), no max
+/// How long before kickoff AMM betting closes (primary_end = kickoff - this). Zero: betting runs
+/// right up to kickoff, and close_primary opens the order books at kickoff.
 #[cfg(not(feature = "short-timers"))]
-pub const PRIMARY_WINDOW_SECS: i64 = 5 * 60 * 60; // 5 hours before kickoff --  can be changed.
-/// Shortened for the local rehearsal build only (see the `localnet` feature), so a whole
-/// market life fits in minutes. Every other build uses the real value above.
+pub const PRIMARY_WINDOW_SECS: i64 = 0;
+/// The demo-timer build uses the same value; kept as its own item so the two can diverge again.
 #[cfg(feature = "short-timers")]
-pub const PRIMARY_WINDOW_SECS: i64 = 120;
+pub const PRIMARY_WINDOW_SECS: i64 = 0;
 
 /// Curvature is fixed at r = 2 for mvp.
-/// A DBC-backed market's seed may not exceed this (100,000 USDC): a sanity bound, not a product limit.
-pub const MAX_BACKED_SEED: u64 = 100_000_000_000;
-
-/// How long a DBC raise may run before the market it seeds must open or be cancelled.
-#[cfg(not(feature = "short-timers"))]
-pub const MIN_RAISE_SECS: i64 = 20 * 60;
-#[cfg(feature = "short-timers")]
-pub const MIN_RAISE_SECS: i64 = 60;
-#[cfg(not(feature = "short-timers"))]
-pub const MAX_RAISE_SECS: i64 = 2 * 60 * 60;
-#[cfg(feature = "short-timers")]
-pub const MAX_RAISE_SECS: i64 = 600;
-
 pub const CURVATURE_R: u8 = 2;
 
 /// Virtual-liquidity multiple k (docs/mvp.md 1.4): virtual_per_side =
@@ -80,8 +68,8 @@ pub const MAX_FEE_PRIMARY_BPS: u16 = 50;
 /// Ceiling on Config.rake_bps - the cut taken from the pot at settlement. 300 = 3.00%.
 pub const MAX_RAKE_BPS: u16 = 300;
 
-/// Ceiling on the protocol's share of a market's fees. The rest goes to the seed holder and the
-/// creator; a compromised root key can't route every fee to the treasury. 5_000 = 50.00%.
+/// Ceiling on the protocol's share of a market's fees. The rest goes to the creator (who paid the
+/// seed) and the platform; a compromised root key can't route every fee to the treasury. 5_000 = 50.00%.
 pub const MAX_PROTOCOL_SHARE_BPS: u16 = 5_000;
 
 /// Ceiling on Config.max_in_bps_of_vault. Mirrors docs/research.md 3.4's

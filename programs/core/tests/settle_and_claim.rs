@@ -250,20 +250,19 @@ fn settlement_records_the_rake_the_fees_and_what_winners_share() {
     let rake = rake_of(before.total_collected, RAKE_BPS);
     assert_eq!(m.payout_pool, before.total_collected - rake, "winners share the pot minus the rake");
 
-    // The rake and the fees are one pot of revenue, shared four ways. This scenario has no
-    // platform and a creator-seeded market, so the platform's share stays with the protocol and the
-    // backers' share goes to the creator.
-    let shares = [m.fee_share_protocol_bps, m.fee_share_backers_bps, m.fee_share_creator_bps, m.fee_share_platform_bps];
-    let split = split_revenue(rake + before.fees_accrued, shares, true, false);
+    // The rake and the fees are one pot of revenue, shared three ways. This scenario has no
+    // platform, so the platform's share stays with the protocol.
+    let shares = [m.fee_share_protocol_bps, m.fee_share_creator_bps, m.fee_share_platform_bps];
+    let split = split_revenue(rake + before.fees_accrued, shares, false);
     assert_eq!(m.protocol_owed, split.protocol, "the protocol: its share, the unnamed platform's and the rounding dust");
-    assert_eq!(m.creator_owed, split.creator, "the seed holder: the creator's share and the backers'");
-    assert_eq!((m.platform_owed, m.backers_owed), (0, 0));
+    assert_eq!(m.creator_owed, split.creator, "the creator, who paid the seed");
+    assert_eq!(m.platform_owed, 0);
     assert!(m.creator_owed > before.fees_accrued * m.fee_share_creator_bps as u64 / 10_000, "the rake is shared too, not just the fees");
 
     // Nothing is paid out inside settlement, and every cent in the vault is accounted for.
     assert_eq!(
         token_balance(&s.svm, &s.m.vault),
-        m.payout_pool + m.protocol_owed + m.creator_owed + m.platform_owed + m.backers_owed
+        m.payout_pool + m.protocol_owed + m.creator_owed + m.platform_owed
     );
     assert_eq!(shares.iter().map(|b| *b as u64).sum::<u64>(), 10_000);
 }
@@ -292,8 +291,8 @@ fn a_platform_earns_its_share_of_the_rake_and_the_fees_and_sweeps_it_to_itself()
 
     let settled = read_market(&svm, &m.market);
     let rake = rake_of(before.total_collected, RAKE_BPS);
-    let shares = [settled.fee_share_protocol_bps, settled.fee_share_backers_bps, settled.fee_share_creator_bps, settled.fee_share_platform_bps];
-    let split = split_revenue(rake + before.fees_accrued, shares, true, true);
+    let shares = [settled.fee_share_protocol_bps, settled.fee_share_creator_bps, settled.fee_share_platform_bps];
+    let split = split_revenue(rake + before.fees_accrued, shares, true);
     assert!(split.platform > 0, "the platform's cut is real money in this scenario");
     assert_eq!(settled.platform_owed, split.platform);
     assert_eq!(settled.protocol_owed + settled.creator_owed + settled.platform_owed, rake + before.fees_accrued);
@@ -392,7 +391,7 @@ fn winners_split_the_pool_after_the_rake_and_every_cent_is_accounted_for() {
         }
     }
 
-    // The seed holder (the creator) holds winning shares too, and claims like anyone else.
+    // The creator holds winning shares too, and claims like anyone else.
     let creator = &s.m.creator;
     let cbefore = token_balance(&s.svm, &s.m.creator_quote_ata);
     send(&mut s.svm, ix_claim(&s.m.market, &s.m.vault, &creator.pubkey(), &s.m.creator_quote_ata, 0), creator, &[]).unwrap();
@@ -405,7 +404,7 @@ fn winners_split_the_pool_after_the_rake_and_every_cent_is_accounted_for() {
     // Everything that went in came out, apart from rounding dust left in the vault.
     let total_in = m.total_collected + m.fees_accrued;
     let dust = token_balance(&s.svm, &s.m.vault);
-    let paid_out = paid_to_bettors + m.protocol_owed + m.creator_owed + m.platform_owed + m.backers_owed;
+    let paid_out = paid_to_bettors + m.protocol_owed + m.creator_owed + m.platform_owed;
     assert_eq!(paid_out + dust, total_in, "the vault balance explains itself exactly");
     assert!(dust <= 5, "rounding dust is a few atoms, got {dust}");
 }

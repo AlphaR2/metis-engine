@@ -13,11 +13,9 @@ pub struct UpdateConfigCriticalArgs {
     /// Only affects markets created after this call; live markets keep their own.
     pub quote_mint: Address,
     pub treasury: Address,
-    /// Zero is allowed: it means DBC backing has no config to launch from.
-    pub dbc_config: Address,
 }
 
-const _: () = assert!(core::mem::size_of::<UpdateConfigCriticalArgs>() == 96);
+const _: () = assert!(core::mem::size_of::<UpdateConfigCriticalArgs>() == 64);
 
 /// Accounts:
 ///   0 config      (writable)
@@ -51,7 +49,6 @@ pub fn process_update_config_critical(accounts: &mut [AccountView], data: &[u8])
 
     config_state.quote_mint = args.quote_mint;
     config_state.treasury = args.treasury;
-    config_state.dbc_config = args.dbc_config;
 
     Ok(())
 }

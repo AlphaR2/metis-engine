@@ -127,8 +127,6 @@ pub fn phase_of(market: &Market, now: i64) -> &'static str {
         Some(MarketStatus::Open | MarketStatus::Closed) => "secondary",
         Some(MarketStatus::Settled) => "resolved",
         Some(MarketStatus::Cancelled) => "cancelled",
-        // A DBC-backed market still raising its seed: not bettable yet.
-        Some(MarketStatus::Pending) => "pending",
         _ => "unknown",
     }
 }
@@ -302,7 +300,7 @@ pub fn payout_atoms(market: &Market, side: usize, shares: u64) -> Option<u64> {
             let total: u64 = market.outcome_shares.iter().sum();
             pool_over(market.payout_pool, total)
         }
-        MarketStatus::Uninitialized | MarketStatus::Pending => None,
+        MarketStatus::Uninitialized => None,
     }
 }
 
@@ -389,7 +387,7 @@ mod tests {
         assert_eq!(m.title, "Will Team A beat Team B?");
         assert_eq!(m.outcome_labels, ["Team A wins", "Draw or Team B"]);
         assert_eq!(m.phase, "primary");
-        assert_eq!((m.start_time, m.close_time), (KICKOFF, KICKOFF - 5 * 3600));
+        assert_eq!((m.start_time, m.close_time), (KICKOFF, KICKOFF - metis_core::constants::PRIMARY_WINDOW_SECS));
         assert!(m.close_time < m.resolution_time, "betting closes before the market resolves");
         assert!(!m.dead && !m.display_only);
         assert_eq!(m.market_kind.as_deref(), Some("home_win"));
@@ -430,7 +428,7 @@ mod tests {
 
     #[test]
     fn the_market_changes_phase_with_its_state_and_the_clock() {
-        let primary_end = KICKOFF - 5 * 3600;
+        let primary_end = KICKOFF - metis_core::constants::PRIMARY_WINDOW_SECS;
         assert_eq!(listed(MarketStatus::Open, primary_end - 1).phase, "primary");
         let after = listed(MarketStatus::Open, primary_end);
         assert_eq!(after.phase, "secondary");

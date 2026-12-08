@@ -36,6 +36,10 @@ pub enum IntentKind {
     ClaimWinnings,
     /// Collect the fees a market has accrued for whoever created it.
     ClaimCreatorFees,
+    /// Rest a bid or an offer on a venue's order book.
+    LimitOrder,
+    /// Cancel a wallet's resting orders and take back what they held.
+    CancelOrders,
 }
 
 
@@ -243,6 +247,34 @@ pub struct SellIntent {
     /// The venue's id for the position being sold - `venue_position_id` from `GET /v1/positions`.
     pub venue_ref: String,
     /// The wallet that owns the position, signs, and receives the proceeds.
+    pub wallet: String,
+}
+
+/// A request to rest a limit order on a market's order book: a bid to buy shares, or an offer
+/// (ask) of shares already held.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct LimitOrderIntent {
+    pub venue_id: String,
+    pub venue_market_id: String,
+    /// "yes" or "no": which side's book.
+    pub side: String,
+    /// true to bid (buy), false to offer shares held (sell).
+    pub is_bid: bool,
+    /// Dollars per share.
+    #[schema(value_type = String)]
+    pub price_usdc: Decimal,
+    /// Shares, up to 6 decimals.
+    #[schema(value_type = String)]
+    pub quantity: Decimal,
+    pub wallet: String,
+}
+
+/// A request to cancel every resting order a wallet has on a market's books and withdraw what
+/// they held.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CancelOrdersIntent {
+    pub venue_id: String,
+    pub venue_market_id: String,
     pub wallet: String,
 }
 

@@ -27,24 +27,16 @@ Run commands from the repository root. The scripts default to `NET=devnet`.
 4. **Fund the deployer:** `devnet/cost.sh` prints the SOL needed from the real program sizes and devnet rent.
    Export `RPC_URL` (a dedicated devnet RPC) and `DEPLOYER` (a keypair file).
 5. **Deploy and initialise:** export `ROOT_A` and `ROOT_B` (two root key files), then `devnet/01-setup.sh`. It checks
-   everything first, deploys both programs, creates the demo USDC mint, the oracle authority and the market
-   config, and attests the reporters and the operator. It is re-runnable; finished steps are skipped.
+   everything first, deploys both programs, creates the demo USDC mint (or, with `QUOTE_MINT=<mint>`, uses an
+   existing 6-decimal stablecoin such as mUSDC `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`), the oracle authority
+   and the market config, and attests the reporters and the operator. It is re-runnable; finished steps are skipped.
 6. **Verify (read-only):** `devnet/verify.sh` prints a PASS/FAIL line per check and never prints an RPC key.
-7. **Faucet key:** `devnet/make-faucet.sh` hands the demo USDC mint to a dedicated key so a hosted faucet never
-   needs the deployer (which is the programs' upgrade authority).
-
-## What is verified, and what is not
-
-- Verified on a local validator running the real Meteora and Manifest programs: the whole Open Pool flow
-  (raise, migrate, remove liquidity, fund the market, activate, settle, backer claim) and the cancel path.
-- Present on devnet (checked read-only): the Meteora DBC, DAMM v2, Metaplex and locker programs, the seven DAMM v2
-  migration configs, a funded DBC pool authority, and Manifest.
-- **Not verified on devnet:** a live Open Pool migration. Meteora requires a vesting cliff of about two days for
-  the locked slice, so that slice cannot be claimed during a short demo.
+7. **Faucet key (demo mint only):** `devnet/make-faucet.sh` hands the demo USDC mint to a dedicated key so
+   `devnet/mint-to.sh` never needs the deployer (which is the programs' upgrade authority).
 
 ## Notes
 
 - The demo programs use short timers: a real football match would be cancelled about twelve minutes after kickoff.
   A live real-oracle fixture needs the same programs upgraded in place to real timers (same addresses).
-- Backers can lose money: the curve takes a 1% fee and 11% of every raise stays locked in the pool (a Meteora rule)
-  and goes to the treasury.
+- Betting on the AMM runs until kickoff (`PRIMARY_WINDOW_SECS` = 0); the crank's `close_primary` then opens the
+  order books. The minimum seed is 5 USDC, and with the default dials such a market takes a single 10 USDC bet.
