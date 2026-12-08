@@ -15,7 +15,8 @@ use utoipa::ToSchema;
 
 use crate::errors::{ApiError, ErrorCode};
 use crate::models::execution::{
-    BuyIntent, ClaimIntent, ConfirmOutcome, CreateMarketIntent, SellIntent, UnsignedTransaction,
+    BuyIntent, CancelOrdersIntent, ClaimIntent, ConfirmOutcome, CreateMarketIntent, LimitOrderIntent, SellIntent,
+    UnsignedTransaction,
 };
 use crate::state::AppState;
 use crate::utils::time::now_unix;
@@ -199,6 +200,53 @@ pub async fn build_sell(
     }
     let venue = adapter(&state, &intent.venue_id)?;
     let transaction = venue.build_sell(&intent).await?;
+    Ok(build_response(transaction))
+}
+
+#[utoipa::path(
+    post,
+    path = "/execution/limits",
+    tag = "execution",
+    request_body = LimitOrderIntent,
+    responses(
+        (status = 200, body = BuildResponse, description = "An unsigned transaction resting one limit order."),
+        (status = 400, description = "Execution disabled, unknown venue, or a venue without an order book"),
+    )
+)]
+/// Builds a resting bid or offer on a market's order book. Does not sign and does not broadcast.
+pub async fn build_limit(
+    State(state): State<AppState>,
+    Json(intent): Json<LimitOrderIntent>,
+) -> Result<Json<BuildResponse>, ApiError> {
+    if !state.execution_enabled {
+        return Err(disabled("Limit orders", ErrorCode::ExecutionDisabled));
+    }
+    let venue = adapter(&state, &intent.venue_id)?;
+    let transaction = venue.build_limit_order(&intent).await?;
+    Ok(build_response(transaction))
+}
+
+#[utoipa::path(
+    post,
+    path = "/execution/cancels",
+    tag = "execution",
+    request_body = CancelOrdersIntent,
+    responses(
+        (status = 200, body = BuildResponse, description = "An unsigned transaction cancelling the wallet's resting orders."),
+        (status = 400, description = "Execution disabled, unknown venue, or nothing to cancel"),
+    )
+)]
+/// Builds the cancellation of every resting order a wallet has on a market's books, and the
+/// withdrawal of what they held.
+pub async fn build_cancel(
+    State(state): State<AppState>,
+    Json(intent): Json<CancelOrdersIntent>,
+) -> Result<Json<BuildResponse>, ApiError> {
+    if !state.execution_enabled {
+        return Err(disabled("Cancelling", ErrorCode::ExecutionDisabled));
+    }
+    let venue = adapter(&state, &intent.venue_id)?;
+    let transaction = venue.build_cancel_orders(&intent).await?;
     Ok(build_response(transaction))
 }
 

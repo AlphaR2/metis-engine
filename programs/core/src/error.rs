@@ -160,24 +160,6 @@ pub enum MetisError {
     ForfeitTooEarly = 46,
     /// forfeit_creator_fees on a market whose creator has nothing unclaimed.
     NothingToForfeit = 47,
-
-    // ── DBC backing
-    /// A backed market was requested while Config.dbc_backing_enabled is off.
-    BackingDisabled = 48,
-    /// The raise deadline is outside [MIN_RAISE_SECS, MAX_RAISE_SECS] from now, or after betting would close.
-    RaiseDeadlineInvalid = 49,
-    /// activate_market after the raise deadline.
-    RaiseDeadlinePassed = 50,
-    /// cancel_pending_market before the deadline, by someone who is not an operator.
-    RaiseNotExpired = 51,
-    /// The backer mint is not the one the market recorded, still has a mint or freeze authority, or has no supply.
-    BackerMintInvalid = 52,
-    /// The vault does not hold the market's seed yet.
-    SeedNotFunded = 53,
-    /// claim_backer on a market that was not seeded by backers.
-    NotBackerMarket = 54,
-    /// claim_backer with no backer tokens, or on a market whose seed shares are already gone.
-    NothingToRedeem = 55,
 }
 
 impl From<MetisError> for ProgramError {

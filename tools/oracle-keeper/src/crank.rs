@@ -77,9 +77,6 @@ pub fn due(market: &Market, oracle: Option<&FootballSettled>, now: i64) -> Vec<A
     let Ok(status) = MarketStatus::try_from(market.status) else { return Vec::new() };
 
     match status {
-        // A DBC-backed market waiting on its raise: activating it (or giving up on it) is the
-        // Meteora keeper's job, not this crank's, so nothing is due here.
-        MarketStatus::Pending => Vec::new(),
         MarketStatus::Open | MarketStatus::Closed => {
             // A final, undisputed result settles - and a settled market never needs books, so
             // settling comes before opening them.

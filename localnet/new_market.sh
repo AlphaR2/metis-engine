@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # new_market.sh <nonce> <provider match id> [kickoff-in-seconds, default 180]
-# Creates a fixture on the oracle and a market on it, then two bets. With the localnet build the
-# betting window is 120s shorter than the lead, so keep the lead >= 150.
+# Creates a fixture on the oracle and a market on it, then two bets. Betting runs until kickoff,
+# so keep the lead long enough for the two bets to land (>= 30s).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Binaries built with --features localnet (a plain `cargo build` has different compiled-in roots).

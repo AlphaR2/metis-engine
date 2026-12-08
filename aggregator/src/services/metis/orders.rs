@@ -51,7 +51,7 @@ use crate::{
 
 /// How long an unsigned transaction is treated as submittable. Solana blockhashes live about 60-90
 /// seconds; the block height returned with the transaction is the real authority.
-const ASSUMED_BLOCKHASH_SECS: i64 = 60;
+pub(super) const ASSUMED_BLOCKHASH_SECS: i64 = 60;
 
 /// The worst price a sale will accept, as a fall from the quoted proceeds. A sale has no
 /// caller-supplied bound (`SellIntent` carries none), so this is the venue's own ceiling, stated in
@@ -66,12 +66,12 @@ fn meta(pubkey: &Pubkey, signer: bool, writable: bool) -> AccountMeta {
     AccountMeta { pubkey: key(pubkey), is_signer: signer, is_writable: writable }
 }
 
-fn parse_key(what: &str, text: &str) -> Result<Pubkey, AdapterError> {
+pub(super) fn parse_key(what: &str, text: &str) -> Result<Pubkey, AdapterError> {
     text.trim().parse().map_err(|_| AdapterError::InvalidRequest(format!("{what} is not a valid address")))
 }
 
 /// Creates a token account if it is missing, harmlessly and idempotently, paid for by `payer`.
-fn create_ata_idempotent(payer: &Pubkey, ata: &Pubkey, owner: &Pubkey, mint: &Pubkey) -> Instruction {
+pub(super) fn create_ata_idempotent(payer: &Pubkey, ata: &Pubkey, owner: &Pubkey, mint: &Pubkey) -> Instruction {
     Instruction {
         program_id: key(&Pubkey::from_str_const(ASSOCIATED_TOKEN_PROGRAM)),
         accounts: vec![
@@ -88,7 +88,7 @@ fn create_ata_idempotent(payer: &Pubkey, ata: &Pubkey, owner: &Pubkey, mint: &Pu
 
 /// A Manifest instruction in this service's own shape. Only the bytes cross over: the two crates
 /// may be built against different versions of the Solana types.
-fn from_manifest(ix: manifest_client::Instruction) -> Instruction {
+pub(super) fn from_manifest(ix: manifest_client::Instruction) -> Instruction {
     Instruction {
         program_id: ix.program_id.to_bytes(),
         accounts: ix
@@ -133,6 +133,10 @@ impl MetisAdapter {
         allowed.push(self.settings.program_id.to_string());
         // Trades between holders go through Manifest's order books.
         allowed.push(MANIFEST_PROGRAM_ID.to_string());
+        // The in-play stage trades on pm-AMM.
+        if self.settings.inplay_authority.is_some() {
+            allowed.push(super::inplay::PMAMM_PROGRAM_ID.to_string());
+        }
         allowed
     }
 
@@ -160,7 +164,17 @@ impl MetisAdapter {
         let (market_address, market, _) = self.load_market(&intent.venue_market_id).await?;
         let now = now_unix();
         if secondary_open(&market, now) {
-            return self.build_buy_on_the_books(intent, side, &wallet, deposit, &market_address, &market).await;
+            // After kickoff: the better of the order book and the in-play pm-AMM, by what the
+            // amount pays if it wins. An empty book is the usual case, and in-play always prices.
+            let book = self.build_buy_on_the_books(intent, side, &wallet, deposit, &market_address, &market).await;
+            let inplay = self.inplay_of(&market_address, &market).await?.filter(|(_, m)| m.trading(now));
+            let pays = |t: &UnsignedTransaction| t.preview.as_ref().and_then(|p| p.payout_if_win_usdc).unwrap_or_default();
+            let dir = if side == ID_YES { super::inplay::Direction::UsdcToYes } else { super::inplay::Direction::UsdcToNo };
+            return match (book, inplay) {
+                (Ok(b), Some((_, m))) if pays(&b) >= usdc(m.quote_buy(dir, deposit, now).unwrap_or(0)) => Ok(b),
+                (_, Some((address, m))) => self.build_buy_inplay(intent, side, &wallet, deposit, &market_address, &address, &m).await,
+                (book, None) => book,
+            };
         }
         if !primary_open(&market, now) {
             return Err(AdapterError::InvalidRequest("this market is no longer trading".to_string()));
@@ -258,6 +272,9 @@ impl MetisAdapter {
         }
         let market_address = parse_key("market", target)?;
         let data = self.rpc.account(&market_address).await?.ok_or_else(|| AdapterError::MarketNotFound(target.to_string()))?;
+        if let Some(inplay) = super::inplay::decode_inplay_market(&data) {
+            return self.build_inplay_claim(intent, &market_address, &inplay).await;
+        }
         let market = decode_market(&data).ok_or_else(|| AdapterError::MarketNotFound(target.to_string()))?;
 
         let quote_mint = Pubkey::new_from_array(market.quote_mint.to_bytes());
@@ -287,27 +304,16 @@ impl MetisAdapter {
             }
         };
 
-        // A crowd-seeded market's backers redeem their token with `claim_backer` (see dbc.rs).
-        let backer_tokens = self.backer_tokens(&wallet, &market).await?;
-        let backer_ix = || super::dbc::backer_claim_ix(&self.settings.program_id, &market_address, &market, &wallet);
-
         let status = MarketStatus::try_from(market.status).ok();
         let (mut instructions, kind, payout, label) = match (intent.kind, status) {
             (IntentKind::ClaimWinnings, Some(MarketStatus::Settled)) => {
                 let side = market.winning_outcome as usize;
                 let held = self.holding(&wallet, &market_address, side).await? + self.seat_slices(&wallet, &market_address, &quote_mint).await?[side];
-                if held == 0 && backer_tokens == 0 {
+                if held == 0 {
                     return Err(AdapterError::InvalidRequest("this wallet holds no winning shares in this market".to_string()));
                 }
-                let payout = if held > 0 { payout_atoms(&market, side, held).unwrap_or(0) } else { 0 };
-                let mut ixs = Vec::new();
-                if held > 0 {
-                    ixs.push(holder_ix(&CLAIM, side));
-                }
-                if backer_tokens > 0 {
-                    ixs.push(backer_ix());
-                }
-                (ixs, IntentKind::ClaimWinnings, payout, "Winnings")
+                let payout = payout_atoms(&market, side, held).unwrap_or(0);
+                (vec![holder_ix(&CLAIM, side)], IntentKind::ClaimWinnings, payout, "Winnings")
             }
             (IntentKind::ClaimWinnings, Some(MarketStatus::Cancelled)) => {
                 // The market was cancelled: every share, on either side, is refunded.
@@ -320,9 +326,6 @@ impl MetisAdapter {
                         payout += payout_atoms(&market, side, held).unwrap_or(0);
                         ixs.push(holder_ix(&CLAIM_REFUND, side));
                     }
-                }
-                if backer_tokens > 0 {
-                    ixs.push(backer_ix());
                 }
                 if ixs.is_empty() {
                     return Err(AdapterError::InvalidRequest("this wallet holds no shares in this cancelled market".to_string()));
@@ -575,7 +578,7 @@ impl MetisAdapter {
     /// token accounts, so one claim also collects it: slices (of `sides`) and USDC proceeds. Slices
     /// still offered in resting orders can't be withdrawn until those orders are cancelled, so they
     /// are not included. Empty for a wallet with no seat.
-    async fn seat_withdrawals(
+    pub(super) async fn seat_withdrawals(
         &self,
         wallet: &Pubkey,
         market_address: &Pubkey,
@@ -631,14 +634,14 @@ impl MetisAdapter {
     }
 
     /// How many shares of one outcome the wallet holds, straight from its token account.
-    async fn holding(&self, wallet: &Pubkey, market: &Pubkey, side: usize) -> Result<u64, AdapterError> {
+    pub(super) async fn holding(&self, wallet: &Pubkey, market: &Pubkey, side: usize) -> Result<u64, AdapterError> {
         let mint = outcome_mint(&self.settings.program_id, market, side);
         let account = associated_token_account(wallet, &mint);
         Ok(self.rpc.account(&account).await?.map(|d| token_amount(&d)).unwrap_or(0))
     }
 }
 
-fn manifest_pubkey(pubkey: &Pubkey) -> manifest_client::Pubkey {
+pub(super) fn manifest_pubkey(pubkey: &Pubkey) -> manifest_client::Pubkey {
     manifest_client::Pubkey::new_from_array(pubkey.to_bytes())
 }
 

@@ -20,7 +20,6 @@ localnet = ["metis-core/localnet", "metis-oracle/localnet"]
 short-timers = ["metis-core/short-timers", "metis-oracle/short-timers"]
 
 [dependencies]
-metis-dbc = { path = "../../dbc" }
 metis-core = { path = "../../programs/core", features = ["no-entrypoint"] }
 metis-oracle = { path = "../../programs/oracle", features = ["no-entrypoint"] }
 bytemuck = { workspace = true }
@@ -35,4 +34,5 @@ tokio = { workspace = true }
 base64 = "0.22"
 serde_json = { workspace = true }
 solana-rpc-client-api = "4.2.2"
+solana-account-decoder-client-types = "4.2.2"
 manifest-client = { git = "https://github.com/Bonasa-Tech/manifest", rev = "d04b7aa90b098ba64ebcdf398e9a24d89a9114d8" }

@@ -45,10 +45,6 @@ fn main() {
 
     println!();
     println!("// ── Instruction discriminators ───────────────────────────────────────");
-    for name in ["initialize_backed_market", "activate_market", "claim_backer", "cancel_pending_market"] {
-        println!("pub const {}: [u8; 8] = {:?};", name.to_uppercase(), discriminator(&format!("global:{name}")));
-    }
-
     println!(
         "pub const INITIALIZE_MARKET: [u8; 8] = {:?};",
         discriminator("global:initialize_market")

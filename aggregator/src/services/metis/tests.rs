@@ -18,7 +18,7 @@ use metis_core::{
     },
     config::state::{CONFIG_DISCRIMINATOR, Config, ConfigDials},
     constants::{MIN_DISPUTE_SECS, MIN_SEED, VIRTUAL_LIQUIDITY_MULTIPLE},
-    settlement::state::{CLAIM, CLAIM_BACKER, CLAIM_REFUND, SWEEP_FEES},
+    settlement::state::{CLAIM, CLAIM_REFUND, SWEEP_FEES},
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -167,6 +167,7 @@ impl World {
             program_id: program,
             config: None,
             reference_deposit: MetisSettings::DEFAULT_REFERENCE_DEPOSIT,
+            inplay_authority: None,
         });
         let world = Self { adapter, chain, program, _server: server };
         world.set_config(ConfigDials { max_in_bps_of_vault: 1_000, ..dials() });
@@ -238,12 +239,10 @@ fn dials() -> ConfigDials {
         rake_bps: 100,
         max_in_bps_of_vault: 1_000,
         fee_share_protocol_bps: 4_000,
-        fee_share_backers_bps: 3_000,
-        fee_share_creator_bps: 2_000,
-            fee_share_platform_bps: 1_000,
+        fee_share_creator_bps: 5_000,
+        fee_share_platform_bps: 1_000,
         max_outcomes: 2,
-        dbc_backing_enabled: 0,
-        _padding: [0; 4],
+        _padding: [0; 7],
     }
 }
 
@@ -616,71 +615,6 @@ async fn a_winner_claims_with_one_instruction_after_making_sure_their_usdc_accou
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_backer_with_no_shares_of_their_own_claims_through_claim_backer() {
-    let w = World::start().await;
-    let backer_mint = Pubkey::new_unique();
-    let id = w.add(MarketStatus::Settled, |m| {
-        m.winning_outcome = 0;
-        m.payout_pool = 25_000_000;
-        m.seed_source = metis_core::amm::state::SeedSource::DbcBackers as u8;
-        m.backer_mint = backer_mint.to_bytes().into();
-    });
-    w.give_account(&wallet(), &backer_mint, 800_000_000_000);
-
-    let tx = w.adapter.build_claim(&claim(&id, IntentKind::ClaimWinnings)).await.unwrap();
-    let metis = program_instructions(&tx, &w.program);
-    assert_eq!(metis.len(), 1, "no own shares, so only the backer redemption");
-    assert_eq!(metis[0].0, CLAIM_BACKER.to_vec());
-    assert_eq!(metis[0].1[5], backer_mint.to_bytes(), "burns the backer token");
-    assert_eq!(metis[0].1[6], associated_token_account(&wallet(), &backer_mint).to_bytes());
-    assert!(tx.preview.is_none(), "what a backer gets depends on the whole escrow, so no figure is promised");
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn a_backer_who_also_holds_winning_shares_gets_both_claims_in_one_transaction() {
-    let w = World::start().await;
-    let backer_mint = Pubkey::new_unique();
-    let id = w.add(MarketStatus::Settled, |m| {
-        m.winning_outcome = 0;
-        m.payout_pool = 25_000_000;
-        m.seed_source = metis_core::amm::state::SeedSource::DbcBackers as u8;
-        m.backer_mint = backer_mint.to_bytes().into();
-    });
-    w.give_account(&wallet(), &backer_mint, 5_000_000);
-    w.give_account(&wallet(), &outcome_mint(&w.program, &id, 0), 3_000_000);
-
-    let tx = w.adapter.build_claim(&claim(&id, IntentKind::ClaimWinnings)).await.unwrap();
-    let metis = program_instructions(&tx, &w.program);
-    assert_eq!(metis.iter().map(|(d, _)| d.clone()).collect::<Vec<_>>(), vec![CLAIM.to_vec(), CLAIM_BACKER.to_vec()]);
-    assert!(tx.preview.unwrap().payout_if_win_usdc.unwrap() > Decimal::ZERO, "the wallet's own shares still show their payout");
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn backer_tokens_show_as_a_position_that_is_claimable_once_settled() {
-    let w = World::start().await;
-    let backer_mint = Pubkey::new_unique();
-    let raising = w.add(MarketStatus::Open, |m| {
-        m.seed_source = metis_core::amm::state::SeedSource::DbcBackers as u8;
-        m.backer_mint = backer_mint.to_bytes().into();
-    });
-    let me = wallet();
-    w.give(&me, backer_mint, 800_000_000);
-    let positions = w.adapter.positions(&me.to_string()).await.unwrap();
-    assert_eq!(positions.len(), 1);
-    assert_eq!((positions[0].side.as_str(), positions[0].state, positions[0].can_sell), ("backer", PositionState::Open, false));
-    assert!(positions[0].claim_ref.is_none(), "nothing to claim while the market is open");
-    assert_eq!(positions[0].venue_market_id, raising.to_string());
-
-    w.chain.lock().unwrap().markets.iter_mut().for_each(|(_, m)| {
-        m.status = MarketStatus::Settled as u8;
-        m.winning_outcome = 0;
-    });
-    let positions = w.adapter.positions(&me.to_string()).await.unwrap();
-    assert_eq!(positions[0].state, PositionState::Claimable);
-    assert!(positions[0].claim_ref.is_some());
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn a_cancelled_market_is_refunded_for_each_side_the_wallet_holds() {
     let w = World::start().await;
     let id = w.add(MarketStatus::Cancelled, |m| m.payout_pool = 30_300_000);
@@ -764,6 +698,7 @@ fn the_venue_is_described_honestly() {
         program_id: Pubkey::new_unique(),
         config: None,
         reference_deposit: 1,
+            inplay_authority: None,
     });
     let caps = adapter.capabilities();
     assert_eq!(adapter.id(), "metis");
@@ -905,6 +840,7 @@ mod real_program {
             program_id: program,
             config: None,
             reference_deposit: MetisSettings::DEFAULT_REFERENCE_DEPOSIT,
+            inplay_authority: None,
         });
         w.program = program;
         w.set_config(ConfigDials { max_in_bps_of_vault: 1_000, ..dials() });
@@ -990,69 +926,6 @@ mod real_program {
             kind,
             venue_ref: claim_ref(&r.wallet.pubkey().to_string(), &r.market_address.to_string()),
             wallet: r.wallet.pubkey().to_string(),
-        }
-    }
-
-    /// A scheduled fixture at `kickoff`, in both the program's world and the adapter's.
-    fn add_oracle(r: &mut Run, kickoff: i64) -> Pubkey {
-        let address = Pubkey::new_unique();
-        let state = oracle::instructions::football::FootballSettled::new(address.to_bytes(), kickoff, NOW);
-        let oracle_program = Pubkey::new_from_array(oracle::ID.to_bytes());
-        r.svm.set_account(address, Account { lamports: 1_000_000, data: state.as_bytes().to_vec(), owner: oracle_program, ..Default::default() }).unwrap();
-        r.w.chain.lock().unwrap().accounts.insert(address, state.as_bytes().to_vec());
-        address
-    }
-
-    /// Turns the crowd-seed switch on and points the config at `r.quote_mint`, in both worlds.
-    fn enable_backing(r: &mut Run) {
-        let program = r.w.program;
-        let mut cfg = r.w.chain.lock().unwrap().accounts[&default_config(&program)].clone();
-        let dbc_at = core::mem::offset_of!(Config, dials) + core::mem::offset_of!(ConfigDials, dbc_backing_enabled);
-        cfg[dbc_at] = 1;
-        let mint_at = core::mem::offset_of!(Config, quote_mint);
-        cfg[mint_at..mint_at + 32].copy_from_slice(r.quote_mint.as_ref());
-        r.w.chain.lock().unwrap().accounts.insert(default_config(&program), cfg.clone());
-        r.svm.set_account(default_config(&program), Account { lamports: 10_000_000, data: cfg, owner: program, ..Default::default() }).unwrap();
-    }
-
-    fn backed_intent(r: &Run, oracle: &Pubkey, backer_mint: &Pubkey, seed_usdc: f64) -> crate::models::execution::CreateMarketIntent {
-        serde_json::from_value(json!({
-            "venue_id": "metis", "question": "Will Nigeria beat Ghana?", "resolution_rule": "YES if Nigeria lead after 90 minutes.",
-            "sources_of_truth": [], "image_url": "https://example.test/x.png", "category": "sports", "start_time": 0, "end_time": 0, "resolution_time": 0,
-            "wallet": r.wallet.pubkey().to_string(),
-            "venue_params": { "seed": "dbc", "oracle": oracle.to_string(), "condition": "home_win", "label_yes": "Nigeria win", "label_no": "Draw or Ghana",
-                "rubric_no": "NO otherwise.", "nonce": 99, "backer_mint": backer_mint.to_string(), "seed_usdc": seed_usdc, "raise_secs": 1200 }
-        }))
-        .expect("a valid create intent")
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_crowd_seeded_market_the_adapter_builds_opens_pending_on_the_real_program() {
-        let Some(mut r) = run(MarketStatus::Open, false, |_| {}).await else { return };
-        enable_backing(&mut r);
-        let oracle = add_oracle(&mut r, KICKOFF);
-        let backer_mint = Pubkey::new_unique();
-        let tx = r.w.adapter.build_create_market_transaction(&backed_intent(&r, &oracle, &backer_mint, 40.0)).await.unwrap();
-        assert_eq!(tx.cost.total_usdc, Decimal::ZERO, "the creator pays no seed, only rent");
-        r.execute(&tx).expect("the program accepts the adapter's initialize_backed_market");
-        let (market, _) = Pubkey::find_program_address(&[metis_core::constants::MARKET_SEED, r.wallet.pubkey().as_ref(), &99u64.to_le_bytes()], &r.w.program);
-        let m: Market = bytemuck::pod_read_unaligned(&r.svm.get_account(&market).unwrap().data);
-        assert_eq!(m.status, MarketStatus::Pending as u8);
-        assert_eq!(m.seed_target, 40_000_000);
-        assert_eq!(Pubkey::new_from_array(m.backer_mint.to_bytes()), backer_mint);
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_crowd_seeded_market_needs_its_backer_mint_and_a_seed_in_bounds() {
-        let Some(mut r) = run(MarketStatus::Open, false, |_| {}).await else { return };
-        enable_backing(&mut r);
-        let oracle = add_oracle(&mut r, KICKOFF);
-        let mut no_mint = backed_intent(&r, &oracle, &Pubkey::new_unique(), 40.0);
-        no_mint.venue_params.as_mut().unwrap().as_object_mut().unwrap().remove("backer_mint");
-        assert!(r.w.adapter.build_create_market_transaction(&no_mint).await.is_err(), "no backer mint, no market");
-        for seed in [1.0, 100_001.0] {
-            let intent = backed_intent(&r, &oracle, &Pubkey::new_unique(), seed);
-            assert!(r.w.adapter.build_create_market_transaction(&intent).await.is_err(), "seed {seed} is out of bounds");
         }
     }
 

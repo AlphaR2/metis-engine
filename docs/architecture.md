@@ -27,15 +27,16 @@ create ──► Open ──(primary_end)──► Closed ──(oracle final + 
 
 1. **Create.** The creator picks an existing oracle fixture, a condition on the 90-minute score
    (home win, away win, draw, total goals over N, both teams score) and seeds the pot with at
-   least 30 USDC (`MIN_SEED`). `initialize_market` takes the kickoff from the oracle, which must
-   be a real, still-scheduled match at least `PRIMARY_WINDOW_SECS` (5 h) ahead. The question,
+   least 5 USDC (`MIN_SEED`). `initialize_market` takes the kickoff from the oracle, which must
+   be a real, still-scheduled match that has not kicked off yet. The question,
    the YES/NO rubrics and the labels are written by `set_metadata`, a second transaction (the text
    doesn't fit beside the market). Binary only; NO means "not YES".
-2. **Bet** until `primary_end` (kickoff − 5 h). `place_bet` takes the trade fee first, then mints
-   shares off the curve `cost = sqrt(Σ q²)` with virtual liquidity (k = 30, ceiling 100). The
+2. **Bet** until `primary_end`, which is kickoff (`PRIMARY_WINDOW_SECS` = 0). `place_bet` takes the
+   trade fee first, then mints shares off the curve `cost = sqrt(Σ q²)` with virtual liquidity
+   (k = 30, ceiling 100). With the default dials a 5 USDC market takes a single 10 USDC bet. The
    quote the aggregator shows is the honest one: the break-even probability from what the pot
    actually pays, not the curve's price.
-3. **Books open.** `close_primary` (operator) revokes mint and freeze authority on both outcome
+3. **Books open** at kickoff. `close_primary` (operator) revokes mint and freeze authority on both outcome
    mints and creates two Manifest order books by CPI (Team A/USDC, Team B/USDC) at addresses
    derived from the market. Holders trade there; the aggregator buys and sells through Manifest
    swaps.
@@ -64,12 +65,12 @@ program id or a seed.
 |---|---|
 | Root signers (3) and guardian | `authority/src/network.rs`; build features `devnet`, `mainnet`, `localnet` |
 | Program ids, seeds, discriminators | in `constants.rs` |
-| `MIN_SEED` | 30 USDC |
+| `MIN_SEED` | 5 USDC |
 | `MAX_VIRTUAL_LIQUIDITY_MULTIPLE` | 100 |
 | `MAX_FEE_PRIMARY_BPS` / `MAX_RAKE_BPS` | 50 (0.5%) / 300 (3%) |
 | `MAX_PROTOCOL_SHARE_BPS` | 5,000 |
 | `MAX_PRICE_IMPACT_BPS` | 1,000 |
-| `PRIMARY_WINDOW_SECS` | 5 h before kickoff |
+| `PRIMARY_WINDOW_SECS` | 0 (betting runs until kickoff) |
 | `MIN_DISPUTE_SECS` / `MAX_DISPUTE_SECS` | 15 min / 24 h |
 | `CANCEL_AFTER_SECS` | 7 d after kickoff |
 | `OPERATOR_GRACE_SECS` | 7 d |
@@ -79,10 +80,10 @@ program id or a seed.
 
 | Config (dials, roots update within bounds) | |
 |---|---|
-| `market_init_fee` (the seed), `virtual_liquidity_multiple`, `dispute_secs`, `fee_bps`, `rake_bps`, `max_in_bps_of_vault`, fee split (protocol / backers / creator, default 50/30/20), `max_outcomes`, `dbc_backing_enabled` (off) | each snapshotted onto a market when it is created, so a change only affects later markets |
-| `treasury`, `quote_mint`, `dbc_config` | high friction: `update_config_critical` needs **two distinct roots** |
+| `market_init_fee` (the seed), `virtual_liquidity_multiple`, `dispute_secs`, `fee_bps`, `rake_bps`, `max_in_bps_of_vault`, fee split (protocol / creator / platform, default 40/50/10), `max_outcomes` | each snapshotted onto a market when it is created, so a change only affects later markets |
+| `treasury`, `quote_mint` | high friction: `update_config_critical` needs **two distinct roots** |
 
-The `localnet` build shortens the timers (primary window 120 s, dispute 20 s, grace 120 s,
+The `localnet` build shortens the timers (dispute 20 s, grace 120 s,
 creator claim 180 s, claim window 300 s, cancel after 600 s; oracle lead 30 s, override 120 s) so
 a whole life fits in minutes. It also uses throwaway keys. It is never deployed anywhere real.
 
@@ -113,8 +114,9 @@ automatic ever forfeits; the crank only lists candidates (`oracle-keeper forfeit
 ## Fees
 
 `fee_bps` is taken on every bet before the curve. `rake_bps` is taken from the pot at settlement.
-Both are split protocol / backers / creator, 50/30/20 by default; while the DBC backer raise is
-off, the backers' share goes to the creator. The protocol's share is swept by the operator; the
+Together they are the market's revenue, split protocol / creator / platform, 40/50/10 by default; a
+market created with no platform leaves that share with the protocol. The protocol's share is swept by
+the operator; the
 creator's stays in the vault until they claim it (so `close_market` waits for it, or for a forfeit).
 
 ## The aggregator's `metis` venue

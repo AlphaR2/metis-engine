@@ -85,17 +85,17 @@ fn critical_fields_need_two_distinct_roots() {
     let new_treasury = Pubkey::new_from_array([9; 32]);
     let zero = Pubkey::default();
 
-    let same = ix_update_config_critical(&config, &a, &a, &usdc_mint(), &new_treasury, &zero);
+    let same = ix_update_config_critical(&config, &a, &a, &usdc_mint(), &new_treasury);
     assert!(send_as(&mut svm, same, a).is_err(), "one key passed twice");
 
     let outsider = Pubkey::new_unique();
-    let mixed = ix_update_config_critical(&config, &a, &outsider, &usdc_mint(), &new_treasury, &zero);
+    let mixed = ix_update_config_critical(&config, &a, &outsider, &usdc_mint(), &new_treasury);
     assert!(send_as(&mut svm, mixed, a).is_err(), "root + outsider");
 
-    let zero_treasury = ix_update_config_critical(&config, &a, &b, &usdc_mint(), &zero, &zero);
+    let zero_treasury = ix_update_config_critical(&config, &a, &b, &usdc_mint(), &zero);
     assert!(send_as(&mut svm, zero_treasury, a).is_err(), "zero treasury");
 
-    let good = ix_update_config_critical(&config, &a, &b, &usdc_mint(), &new_treasury, &zero);
+    let good = ix_update_config_critical(&config, &a, &b, &usdc_mint(), &new_treasury);
     send_as(&mut svm, good, a).expect("two distinct roots");
     let stored = svm.get_account(&config).unwrap();
     assert!(stored.data.windows(32).any(|w| w == new_treasury.as_ref()), "treasury was written");

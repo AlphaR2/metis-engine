@@ -22,7 +22,7 @@ use super::{
 use crate::{
     errors::AdapterError,
     models::{
-        execution::{BuyIntent, ClaimIntent, ConfirmOutcome, SellIntent, UnsignedTransaction, claim_ref},
+        execution::{BuyIntent, CancelOrdersIntent, ClaimIntent, ConfirmOutcome, LimitOrderIntent, SellIntent, UnsignedTransaction, claim_ref},
         position::{Position, PositionState},
         venue::{
             ListParams, MarketPage, OutcomeFraming, TradingModel, VenueCapabilities, VenueMarket, VenueQuote,
@@ -43,6 +43,9 @@ pub struct MetisSettings {
     pub config: Option<Pubkey>,
     /// The size of the bet the catalog's prices are quoted for, in USDC atoms.
     pub reference_deposit: u64,
+    /// The in-play keeper's key (`tools/inplay-keeper`): the only authority whose pm-AMM markets
+    /// are shown and routed to as a Metis market's in-play stage. `None` turns in-play off.
+    pub inplay_authority: Option<Pubkey>,
 }
 
 impl MetisSettings {
@@ -216,8 +219,12 @@ impl VenueAdapter for MetisAdapter {
         let (address, market, metadata) = self.load_market(venue_market_id).await?;
         let now = now_unix();
         let books = if secondary_open(&market, now) { self.books_of(&[(address, market)]).await? } else { HashMap::new() };
-        to_venue_market(&address, &market, metadata.as_ref(), now, self.settings.reference_deposit, books.get(&address))
-            .ok_or_else(|| AdapterError::MarketNotFound(format!("{venue_market_id} (no question has been written for it yet)")))
+        let mut view = to_venue_market(&address, &market, metadata.as_ref(), now, self.settings.reference_deposit, books.get(&address))
+            .ok_or_else(|| AdapterError::MarketNotFound(format!("{venue_market_id} (no question has been written for it yet)")))?;
+        if let Some((inplay_address, inplay)) = self.inplay_of(&address, &market).await? {
+            view.extra.insert("inplay".to_string(), super::inplay::inplay_json(&inplay_address, &inplay, now));
+        }
+        Ok(view)
     }
 
     /// What a bet would really pay. `effective_shares_or_size` is how much the bet pays if it
@@ -237,7 +244,26 @@ impl VenueAdapter for MetisAdapter {
         let (address, market, _) = self.load_market(venue_market_id).await?;
         let now = now_unix();
         if secondary_open(&market, now) {
-            return self.quote_on_the_books(venue_market_id, &address, &market, side_idx, atoms, amount_usdc).await;
+            let book = self.quote_on_the_books(venue_market_id, &address, &market, side_idx, atoms, amount_usdc).await;
+            let inplay = self.inplay_of(&address, &market).await?.and_then(|(_, m)| {
+                let dir = if side_idx == ID_YES { super::inplay::Direction::UsdcToYes } else { super::inplay::Direction::UsdcToNo };
+                m.quote_buy(dir, atoms, now)
+            });
+            return match (book, inplay) {
+                (Ok(q), Some(out)) if q.effective_shares_or_size >= usdc(out) => Ok(q),
+                (Ok(_) | Err(_), Some(out)) => Ok(VenueQuote {
+                    venue: "metis",
+                    venue_market_id: venue_market_id.to_string(),
+                    side: side_name(side_idx).to_string(),
+                    amount_usdc,
+                    effective_shares_or_size: usdc(out),
+                    avg_price: (amount_usdc / usdc(out)).round_dp(6),
+                    fee_usdc: usdc(atoms * super::inplay::PMAMM_SWAP_FEE_BPS / 10_000),
+                    fully_filled: true,
+                    expires_at: None,
+                }),
+                (book, None) => book,
+            };
         }
         if !primary_open(&market, now) {
             return Err(AdapterError::InvalidRequest("this market is no longer trading".to_string()));
@@ -270,8 +296,30 @@ impl VenueAdapter for MetisAdapter {
     }
 
     /// Sells a position on the market's order book, before the market resolves.
+    /// Cash-out: sells on the order book, or hedges in-play when that leaves the holder more (or
+    /// the book has no bids).
     async fn build_sell(&self, intent: &SellIntent) -> Result<UnsignedTransaction, AdapterError> {
-        self.build_sell_transaction(intent).await
+        let book = self.build_sell_transaction(intent).await;
+        let hedge = self.build_hedge(intent).await.unwrap_or(None);
+        let proceeds = |t: &UnsignedTransaction| {
+            t.preview.as_ref().and_then(|p| Some(p.avg_price_usdc? * p.contracts.as_ref()?.parse::<Decimal>().ok()?)).unwrap_or_default()
+        };
+        let net = |t: &UnsignedTransaction| t.preview.as_ref().and_then(|p| p.payout_if_win_usdc).unwrap_or_default() - t.cost.total_usdc;
+        match (book, hedge) {
+            (Ok(b), Some(h)) if proceeds(&b) >= net(&h) => Ok(b),
+            (_, Some(h)) => Ok(h),
+            (book, None) => book,
+        }
+    }
+
+    /// Rests a bid or an offer on the market's order book.
+    async fn build_limit_order(&self, intent: &LimitOrderIntent) -> Result<UnsignedTransaction, AdapterError> {
+        self.build_limit_transaction(intent).await
+    }
+
+    /// Cancels the wallet's resting orders on the market's books and withdraws what they held.
+    async fn build_cancel_orders(&self, intent: &CancelOrdersIntent) -> Result<UnsignedTransaction, AdapterError> {
+        self.build_cancel_transaction(intent).await
     }
 
     /// Every position the wallet holds: its balances of any Metis market's outcome tokens.
@@ -320,19 +368,12 @@ impl VenueAdapter for MetisAdapter {
                 position.open_orders = seat.open_orders;
                 positions.push(position);
             }
-            // A crowd-seeded market's backers hold the raise's token: that is their position (see dbc.rs).
-            if let Some(backer_mint) = super::dbc::backer_mint(market) {
-                let tokens = balances.get(&backer_mint).copied().unwrap_or(0);
-                if tokens > 0 {
-                    let titles = match &titles {
-                        Some(t) => t,
-                        None => titles.insert(self.rpc.metadata(&program).await?),
-                    };
-                    let title = titles.get(address).and_then(|m| m.field(0)).and_then(|b| core::str::from_utf8(b).ok()).map(str::to_string);
-                    positions.push(super::dbc::backer_position(address, market, tokens, title, wallet));
-                }
-            }
         }
+        let names: HashMap<Pubkey, String> = match &titles {
+            Some(t) => t.iter().filter_map(|(a, m)| Some((*a, core::str::from_utf8(m.field(0)?).ok()?.to_string()))).collect(),
+            None => HashMap::new(),
+        };
+        positions.extend(self.inplay_positions(wallet, &markets, &balances, &names).await?);
         Ok(positions)
     }
 

@@ -1,10 +1,9 @@
 # Docs
 
-Start with [architecture](architecture.md). The Open Pool (Meteora DBC) has its own entry point at [`../dbc/README.md`](../dbc/README.md). Then:
+Start with [architecture](architecture.md). Then:
 
 | Doc | About |
 |---|---|
-| [dbc-backer-switch.md](dbc-backer-switch.md) | Open Pool: a crowd fills a market's opening pot on a Meteora bonding curve |
 | [security-review.md](security-review.md) | What was reviewed and the findings |
 | [formulas.md](formulas.md) | The curve, fees and payout maths |
 | [devnet-setup.md](devnet-setup.md) | Deploying and initialising the programs on devnet |

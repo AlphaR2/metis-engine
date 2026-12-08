@@ -23,8 +23,8 @@ case $NET in
           FEATURES_PROG="devnet,short-timers"
           TOOL_FEATURES="metis-ops/devnet,metis-ops/short-timers,oracle-keeper/devnet,oracle-keeper/short-timers" ;;
   local)  export RPC_URL=${RPC_URL:-http://127.0.0.1:8999}
-          FEATURES_PROG="localnet"
-          TOOL_FEATURES="metis-ops/localnet,oracle-keeper/localnet" ;;
+          FEATURES_PROG="localnet,short-timers"   # the same demo timers as devnet, so a rehearsal runs a whole market life
+          TOOL_FEATURES="metis-ops/localnet,metis-ops/short-timers,oracle-keeper/localnet,oracle-keeper/short-timers" ;;
   *) echo "NET must be devnet or local"; exit 2 ;;
 esac
 export KEEPER_RPC_URL=$RPC_URL

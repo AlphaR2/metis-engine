@@ -17,5 +17,19 @@ for i in 1 2; do
     RUST_LOG=info "$KEEPER" run > "$RUN/keeper-$i.log" 2>&1 & echo $! > "$RUN/keeper-$i.pid"
 done
 KEEPER_KEYPAIR=$D/operator.json KEEPER_POLL_SECS=$POLL RUST_LOG=info "$KEEPER" crank > "$RUN/crank.log" 2>&1 & echo $! > "$RUN/crank.pid"
+# The in-play keeper: at kickoff it opens a pm-AMM market at the pool's closing odds, and after Metis settles it
+# resolves that market the same way. It runs only when its key exists (devnet/README: "In-play keeper").
+# It needs node_modules in tools/inplay-keeper (npm ci) and the quote mint to be pm-AMM's mUSDC.
+INPLAY_KEY=${INPLAY_KEYPAIR:-$D/inplay-keeper.json}
+if [ -f "$INPLAY_KEY" ]; then
+  [ -d "$ENGINE/tools/inplay-keeper/node_modules" ] || (cd "$ENGINE/tools/inplay-keeper" && npm ci --silent)
+  # demo timers: a 7-minute live window (short-timers builds); a real match is 115 minutes
+  INPLAY_DURATION=${INPLAY_DURATION_SECS:-420}
+  KEEPER_KEYPAIR=$INPLAY_KEY METIS_OPS=$OPS POLL_SECS=$POLL INPLAY_DURATION_SECS=$INPLAY_DURATION \
+    INPLAY_SEED_USDC=${INPLAY_SEED_USDC:-100} node "$ENGINE/tools/inplay-keeper/keeper.cjs" > "$RUN/inplay-keeper.log" 2>&1 &
+  echo $! > "$RUN/inplay-keeper.pid"
+else
+  echo "skip inplay-keeper (no key at $INPLAY_KEY)"
+fi
 sleep 2
 for p in "$RUN"/*.pid; do kill -0 "$(cat "$p")" 2>/dev/null && echo "up   $(basename "$p" .pid)" || echo "DOWN $(basename "$p" .pid) (see its .log)"; done

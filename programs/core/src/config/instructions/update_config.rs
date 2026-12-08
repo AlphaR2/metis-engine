@@ -9,7 +9,7 @@ use crate::{
 
 // Replaces the business dials wholesale, within their hardcoded bounds. One root signer is
 // enough because no dial here can move money anywhere new - the fields that can (treasury,
-// quote_mint, dbc_config) live behind update_config_critical, and the root set itself can't be
+// quote_mint) live behind update_config_critical, and the root set itself can't be
 // changed by any config instruction at all.
 
 /// Accounts:

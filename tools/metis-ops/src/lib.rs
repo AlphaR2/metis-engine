@@ -393,7 +393,3 @@ pub fn maker_ask(maker: &Pubkey, market: &Pubkey, side: u8, base_atoms: u64, cen
     })
     .collect()
 }
-
-// The Open Pool (DBC-backed market) instructions live in their own module.
-mod dbc;
-pub use dbc::*;

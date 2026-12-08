@@ -5,8 +5,8 @@ Scripts: `validator.sh` (clean validator), `setup.sh` (keys, mint, trust account
 (stands in for football-data.org, driven by a state file), `scenario_fallback.sh` (a stranger
 settling after the operator grace). `just localnet-build | localnet-validator | localnet-setup |
 localnet-aggregator`. The `localnet` build shortens every timer (see docs/architecture.md), so a
-whole market life takes about ten minutes. Betting is open only for `lead - 120` seconds, and
-`new_market.sh` takes about 70 seconds, so use a lead of at least 240.
+whole market life takes about ten minutes. Betting is open until kickoff (the books open then), and
+`new_market.sh` takes about 70 seconds, so use a lead of at least 120.
 
 Everything here uses throwaway keys in `localnet/keys/` (gitignored). The `localnet` build feature
 compiles those keys in as the trust roots; never deploy that build anywhere real.
@@ -31,11 +31,11 @@ for who in reporter1 reporter2; do for r in root0 root1; do
 target/debug/metis-ops config-init --root-a $K/root0.json --root-b $K/root1.json --mint $(P usdc-mint) --treasury $(P treasury)
 for r in root0 root1; do target/debug/metis-ops attest --program core --root $K/$r.json --candidate $(P operator); done
 
-# 3. a match and a market (kickoff must be 5h+ away; betting is open only until kickoff-5h)
-KEEPER_KEYPAIR=$K/reporter1.json target/debug/oracle-keeper create-fixture --kickoff $(( $(date +%s) + 5*3600 + 150 )) --id football-data=1001
+# 3. a match and a market (betting is open until kickoff)
+KEEPER_KEYPAIR=$K/reporter1.json target/debug/oracle-keeper create-fixture --kickoff $(( $(date +%s) + 600 )) --id football-data=1001
 target/debug/metis-ops create-market --creator $K/creator.json --mint $(P usdc-mint) --oracle <oracle from above> --nonce 1 \
   --condition home-win --question "..." --rubric-yes "..." --rubric-no "..." --label-yes "..." --label-no "..."
-target/debug/metis-ops bet --bettor $K/bettor1.json --market <market> --mint $(P usdc-mint) --side 0 --usdc 20
+target/debug/metis-ops bet --bettor $K/bettor1.json --market <market> --mint $(P usdc-mint) --side 0 --usdc 10
 
 # 4. the crank (attested operator key) opens the order books once betting ends
 KEEPER_KEYPAIR=$K/operator.json target/debug/oracle-keeper crank --once

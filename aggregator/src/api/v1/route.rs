@@ -28,6 +28,8 @@ pub fn configure() -> Router<AppState> {
         .route("/execution/markets", post(execution::routes::build_market))
         .route("/execution/claims", post(execution::routes::build_claim))
         .route("/execution/sells", post(execution::routes::build_sell))
+        .route("/execution/limits", post(execution::routes::build_limit))
+        .route("/execution/cancels", post(execution::routes::build_cancel))
         .route("/execution/confirm", post(execution::routes::confirm))
         .route("/execution/{venue_id}/{venue_ref}", get(execution::routes::status))
 }

@@ -44,3 +44,6 @@ devnet/keys-devnet/root1.json
 /localnet/watch*.json
 /localnet/kickoff
 /localnet/t0
+
+# Node tools
+node_modules/

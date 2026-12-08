@@ -10,7 +10,7 @@ use crate::{
     amm::{
         condition,
         quote::rake_of,
-        state::{MARKET_DISCRIMINATOR, Market, MarketStatus, SeedSource},
+        state::{MARKET_DISCRIMINATOR, Market, MarketStatus},
     },
     constants::OPERATOR_GRACE_SECS,
     error::MetisError,
@@ -106,15 +106,14 @@ pub fn process_settle_market(accounts: &mut [AccountView], _data: &[u8]) -> Prog
     }
 
     // The rake comes out of the pot; winners share what's left. The fees were never in the pot.
-    // The rake and the fees together are the market's revenue, and it is shared four ways by the
-    // shares this market snapshotted at creation: the protocol, the backers, the creator and the
-    // platform it was created through. Settlement only records the amounts; sweep_fees pays them.
+    // The rake and the fees together are the market's revenue, and it is shared three ways by the
+    // shares this market snapshotted at creation: the protocol, the creator and the platform it
+    // was created through. Settlement only records the amounts; sweep_fees pays them.
     let rake = rake_of(m.total_collected, m.rake_bps);
     let revenue = rake.checked_add(m.fees_accrued).ok_or(ProgramError::ArithmeticOverflow)?;
     let split = split_revenue(
         revenue,
-        [m.fee_share_protocol_bps, m.fee_share_backers_bps, m.fee_share_creator_bps, m.fee_share_platform_bps],
-        m.seed_source == SeedSource::Creator as u8,
+        [m.fee_share_protocol_bps, m.fee_share_creator_bps, m.fee_share_platform_bps],
         m.platform != Address::default(),
     );
 
@@ -122,7 +121,6 @@ pub fn process_settle_market(accounts: &mut [AccountView], _data: &[u8]) -> Prog
     m.protocol_owed = split.protocol;
     m.creator_owed = split.creator;
     m.platform_owed = split.platform;
-    m.backers_owed = split.backers;
     m.winning_outcome = winning_outcome;
     m.status = MarketStatus::Settled as u8;
     m.resolved_at = now;

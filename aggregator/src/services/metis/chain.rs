@@ -110,8 +110,10 @@ impl Rpc {
     }
 
     /// One account's data, or `None` if it doesn't exist.
+    // Reads at `confirmed` (about 1 s behind), not the RPC default `finalized` (15-30 s): a quote built
+    // on a state that old misses the latest trades and fails the venue's slippage check.
     pub async fn account(&self, address: &Pubkey) -> Result<Option<Vec<u8>>, AdapterError> {
-        let result = self.call("getAccountInfo", json!([address.to_string(), { "encoding": "base64" }])).await?;
+        let result = self.call("getAccountInfo", json!([address.to_string(), { "encoding": "base64", "commitment": "confirmed" }])).await?;
         Ok(result
             .pointer("/value/data/0")
             .and_then(Value::as_str)
@@ -126,7 +128,7 @@ impl Rpc {
             return Ok(Vec::new());
         }
         let keys: Vec<String> = addresses.iter().map(Pubkey::to_string).collect();
-        let result = self.call("getMultipleAccounts", json!([keys, { "encoding": "base64" }])).await?;
+        let result = self.call("getMultipleAccounts", json!([keys, { "encoding": "base64", "commitment": "confirmed" }])).await?;
         let rows = result
             .pointer("/value")
             .and_then(Value::as_array)

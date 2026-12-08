@@ -6,11 +6,12 @@ at the **same program address**: accounts, markets and the config are untouched,
 Use this when the program's source changed but its interface did not (for example the code was reorganised, or a
 fix was made). It is not a way to change account layouts.
 
-## What changed in this upgrade
+## Not for a layout change
 
-The Open Pool code moved into `programs/core/src/dbc/` and a shared `metis-dbc` crate. Behaviour, instruction ids and
-account layouts are identical (a test pins the four Open Pool instruction ids). Only the **core** program's binary
-changed; the oracle program's source did not.
+The core program's `Market` (312 bytes) and `Config` (256 bytes) layouts shrank when the crowd-seeded markets were
+removed. A program built from this source cannot read accounts written by an older build, so moving a deployment from
+an older layout to this one is a fresh deploy (new program ids, a new config), not an in-place upgrade. Use the steps
+below only between builds that share these layouts.
 
 ## Steps (run from the repository root)
 

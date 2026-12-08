@@ -15,4 +15,3 @@ devnet/keys-*
 localnet/keys
 localnet/ledger
 **/node_modules
-**/keeper-state.json

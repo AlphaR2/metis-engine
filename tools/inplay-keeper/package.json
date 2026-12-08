@@ -1,0 +1,20 @@
+{
+  "name": "metis-inplay-keeper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Opens a pm-AMM in-play market for each Metis market at kickoff and resolves it from the Metis oracle.",
+  "license": "UNLICENSED",
+  "main": "keeper.cjs",
+  "scripts": {
+    "start": "node keeper.cjs",
+    "once": "node keeper.cjs --once",
+    "test": "node --test lib.test.cjs"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@anchor-lang/core": "^1.0.1",
+    "@pm-amm/sdk": "0.2.0",
+    "@solana/spl-token": "^0.4.14",
+    "@solana/web3.js": "^1.98.4"
+  }
+}
