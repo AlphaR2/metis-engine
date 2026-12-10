@@ -388,8 +388,8 @@ impl MetisAdapter {
             last_valid_block_height: Some(last_valid_block_height),
             // Claiming costs the signer nothing but the network fee.
             cost: TransactionCost { total_usdc: Decimal::ZERO, lines: Vec::new() },
-            preview: Some(OrderPreview { contracts: None, avg_price_usdc: None, payout_if_win_usdc: Some(payout_usdc), slippage_bps: None, max_slippage_bps: None })
-                .filter(|_| !label.is_empty() && payout > 0),
+            preview: (!label.is_empty() && payout > 0)
+                .then_some(OrderPreview { contracts: None, avg_price_usdc: None, payout_if_win_usdc: Some(payout_usdc), slippage_bps: None, max_slippage_bps: None }),
         })
     }
 

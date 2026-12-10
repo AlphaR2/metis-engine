@@ -41,7 +41,7 @@ use metis_core::{
 };
 use oracle::instructions::football::{CFootballMatchPhase, FootballSettled};
 
-pub const PROGRAM_ID_STR: &str = "79uea7X34YHRUQFkLAR5rwupHQf6Z7ASbBGfzxRDu8ws";
+pub const PROGRAM_ID_STR: &str = "D9qzpMLYPvUXv9GTtoQ61PdLDeLkrjs83chFHvbusnCd";
 
 // The three programs our instructions CPI into. All of them already exist and
 // are executable in a fresh LiteSVM, so nothing needs loading by hand.

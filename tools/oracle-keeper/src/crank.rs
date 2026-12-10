@@ -382,7 +382,7 @@ pub struct Report {
     pub outcome: Result<String, String>,
     /// What the step cost the payer in lamports: fee plus any rent it fronted. Negative when the
     /// step returned more than it spent (closing a market gives its rent back). `None` if the
-    /// balance couldn't be read. This is the measurement the fee-layer review works from.
+    /// balance couldn't be read.
     pub spent: Option<i64>,
 }
 

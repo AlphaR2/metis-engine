@@ -1,93 +1,75 @@
 # Metis
 
+Open infrastructure for prediction markets. Anyone can create a market on anything. Liquidity comes
+**by matching first, then by capital**, and a decentralised oracle settles it.
+
+1. **Matching (before the event):** a pari-mutuel pool. The creator seeds 5 USDC; bettors are matched
+   against each other and their own money is the pot. No market maker, no house.
+2. **Capital (once it starts):** the pool locks and a live market opens on
+   [pm-AMM](https://github.com/sparkfun-labs/pm-amm) at the pool's closing odds. There is always a price;
+   pool holders can **lock in profit** in one tap.
+3. **Settlement:** two attested reporters must agree on the result and a dispute window must pass. Metis
+   settles, and the keeper resolves the pm-AMM market to the same winner. No single key picks the result.
+
+Football is the first use case. This repo is the engine: programs, oracle, API and keepers. The web app is
+[Metis-Markets](https://github.com/AlphaR2/Metis-Markets).
+
 ## Built during the hackathon (Solana Perps & Prediction Markets, Dec 2026)
 
-One market, three stages, no liquidity provider needed to start:
+- **The live stage on pm-AMM**, resolved by the oracle:
+  - `tools/inplay-keeper/` opens, resolves and unwinds a pm-AMM market for every Metis market. The link is
+    derivable by anyone (pm-AMM market id = first 6 bytes of the Metis market address), and the app trusts
+    only markets made by the keeper's key.
+  - `aggregator/src/services/metis/inplay.rs` ports pm-AMM's pricing to Rust, matching the SDK to the token,
+    and builds live bets, lock-in, claims and positions, routed automatically after the event starts.
+- **Program:** betting runs until the event starts; 5 USDC minimum seed; fees split three ways (protocol /
+  creator / platform). The old Meteora DBC backing path was removed.
+- **One token**: the demo coin, eUSDC, across both stages. pm-AMM takes any 6-decimal coin; we mint our own so the
+  faucet is ours.
+- **Demo:** `tools/demo-director/` is the service behind the website's `/demo`: it opens a match for each guest, plays
+  mock matches, and meters the test-funds faucet (0.05 SOL + 500 eUSDC). Guests choose mock football data or a real
+  finished match read from football-data.org.
+- **Web:** live panel, Bet live, Lock in profit, live positions and claims, per-action wallet checks.
 
-1. **Before kickoff: a pari-mutuel pool** (Metis). The bettors' own money is the pot, and the crowd sets the price.
-2. **During the match: a live market on [pm-AMM](https://github.com/sparkfun-labs/pm-amm)** (Paradigm's
-   prediction-market AMM). At kickoff our keeper opens it at the pool's closing odds and funds it. Anyone can bet
-   live, and a pool holder can **lock in profit**: one tap buys the other side, so they're paid the same either way.
-3. **After full time: one decentralised oracle settles both.** Two attested reporters must agree on the score, and a
-   dispute window must pass. Then Metis settles, and the keeper resolves the pm-AMM market to the same winner.
-   pm-AMM markets are normally resolved by their creator's key. Here **the result comes from the oracle, not a
-   person**.
+**Existed before:** the pari-mutuel program, the two-reporter oracle, and the aggregator with Panta (mainnet).
 
-New in this period:
-- `tools/inplay-keeper/`: opens, resolves and unwinds the pm-AMM live market for every Metis market (10 tests). The link
-  is derivable by anyone: pm-AMM market id = the first 6 bytes of the Metis market address. The app trusts only
-  markets created by the keeper's key, in the pool's own token.
-- `aggregator/src/services/metis/inplay.rs`: reads pm-AMM markets and ports its pricing maths to Rust (checked against
-  the SDK to the token). It also builds live bets, lock-in (hedge), claims and positions, routed automatically after
-  kickoff.
-- One token everywhere: markets are denominated in pm-AMM's devnet mUSDC, so the pool and the live market share it.
-- Program: betting runs right up to kickoff; minimum seed is 5 USDC; fees are a simple three-way split
-  (protocol / creator / platform). The Meteora DBC backer path was removed.
-- Limit orders and cancel on Manifest books (`limits.rs`). Built but **benched** in the app for now.
-- Web (Metis-Markets): live panel, Bet live, Lock in profit, in-play positions and claims, and per-action wallet
-  safety checks.
-
-**Rehearsed end to end** on a local validator running pm-AMM's real program: pool bets, kickoff, live market
-opened at the pool's odds, a live bet, lock-in, full-time settlement by the oracle, pm-AMM resolved from it, and every
-claim paid. That rehearsal found and fixed three integration bugs:
-- quotes now apply pm-AMM's time decay;
-- reads use `confirmed`, not `finalized`;
-- the winner is decoded as pm-AMM stores it (1 = YES, 2 = NO).
-
-Rehearse it yourself: `devnet/local-validator.sh` loads pm-AMM when `target/deploy/pmamm.so` is present.
-
-Existed before the hackathon: the Metis pari-mutuel program, the two-reporter football oracle, the aggregator with
-Panta (mainnet) and the Fill Score, and market buy/sell on Manifest books.
-
-Open source we build on: [pm-AMM](https://github.com/sparkfun-labs/pm-amm) (MIT) and its SDK,
-[Manifest](https://github.com/CKS-Systems/manifest), [Pinocchio](https://github.com/anza-xyz/pinocchio).
-
-**Liquidity by matching, not by capital.** Metis is an intent exchange for prediction markets. A call is filled by
-finding someone who disagrees, across venues, instead of by a market maker's money.
-
-Two parts do the work:
-
-- **The Metis market engine** (this repo's on-chain programs): an AMM-priced, pari-mutuel prediction market for
-  football calls, settled by a two-reporter oracle.
-- **The aggregator**: one API that lists the same question from several venues (Panta on mainnet, Metis on devnet),
-  matches them, and scores where a bet is most likely to fill (the **Fill Score**).
-
-A market is opened by its creator, who pays a small seed (5 USDC minimum) that becomes the pot's first shares.
-Betting on the AMM runs until kickoff. At kickoff a **live market on pm-AMM** opens at the pool's closing odds, so
-people can still bet and lock in profit during the match. After full time one oracle settles both.
-The market's revenue (the rake and the bet fees) is shared three ways: protocol, creator and the platform it was
-created through (40 / 50 / 10 by default).
+**Tested end to end** on a local validator running pm-AMM's real program: pool bets, kickoff, live market opened
+at the pool's odds, live bet, lock-in, settlement by the oracle, pm-AMM resolved from it, every claim paid.
 
 ## How it fits together
 
 ```text
-  website (companion repo: Metis-Markets)
+  web app (Metis-Markets)
         |
         v
-  aggregator (aggregator/)  ----->  Panta (mainnet)
+  aggregator  ----------------->  Panta (mainnet)
         |
         v
-  Solana devnet
-    programs/core    market AMM: bets, settlement, claims
-    programs/oracle  football oracle: two attested reporters must agree
-    Manifest         order books holders trade on after betting closes (at kickoff)
+  Solana
+    programs/core     the pool: bets, settlement, claims
+    programs/oracle   results: two attested reporters must agree
+    pm-AMM            the live market after the event starts
 
-  background services
-    tools/oracle-keeper   reporters and the settlement crank
+  keepers
+    tools/oracle-keeper   reporters and the crank that moves markets through their life
+    tools/inplay-keeper   opens and resolves the pm-AMM live market
+    tools/demo-director   the demo's HTTP service: opens matches, plays mock ones, test-funds faucet
 ```
 
 ## Repository map
 
 | Path | What it is |
 |---|---|
-| `programs/core` | The market program (Pinocchio, no Anchor). Priced by a share-ratio AMM, settled pari-mutuel; outcome shares are SPL tokens. |
-| `programs/oracle` | The football oracle. A result needs two distinct attested reporters to agree; there is a dispute window and a two-root override. |
-| `authority` | The trust roots (3 roots and a guardian), compiled in per network. |
-| `aggregator` | `metis-api`: the cross-venue API, transaction builders and the Fill Score. |
-| `tools/metis-ops`, `tools/oracle-keeper` | Setup and operator commands; the reporters and the crank. |
-| `devnet/` | Scripts to deploy, initialise and verify on devnet. |
-| `localnet/` | A local-validator harness with throwaway keys. |
-| `docs/` | Architecture, formulas, security review, deployment guides. |
+| `programs/core` | The market program (Pinocchio). Share-ratio AMM pricing, pari-mutuel settlement, SPL outcome tokens. |
+| `programs/oracle` | The oracle. Two distinct attested reporters must agree; dispute window and two-root override. |
+| `authority` | Trust roots (three roots, one guardian), compiled in per network. |
+| `aggregator` | `metis-api`: cross-venue catalog, quotes and unsigned transactions for every action. |
+| `tools/oracle-keeper` | Reporters and the crank. |
+| `tools/inplay-keeper` | The pm-AMM live-market keeper (Node). |
+| `tools/demo-director` | The demo's HTTP service for the website (Node, no dependencies of its own). |
+| `tools/metis-ops` | Setup and operator commands. |
+| `devnet/` | Build, deploy, initialise, verify and run, on devnet or a local validator (`NET=local`). |
+| `docs/` | Architecture, formulas, security review. |
 
 ## Run the tests
 
@@ -95,28 +77,25 @@ created through (40 / 50 / 10 by default).
 cargo build-sbf --manifest-path programs/core/Cargo.toml
 cargo build-sbf --manifest-path programs/oracle/Cargo.toml
 cargo test --workspace
+(cd tools/inplay-keeper && npm ci && npm test)
 ```
 
-The litesvm tests load `target/deploy/metis_core.so`, so rebuild it after any program change. Some aggregator tests
-execute the transactions it builds against the real compiled program.
+The litesvm tests load the compiled programs, so rebuild them after any program change.
 
-## Read first
+## Docs
 
-- [`docs/architecture.md`](docs/architecture.md): how the pieces fit, including the demo timers.
-- [`docs/security-review.md`](docs/security-review.md): findings and what was checked.
+- [`docs/architecture.md`](docs/architecture.md): how the pieces fit and one market's life.
 - [`docs/formulas.md`](docs/formulas.md): the curve and payout maths.
-- [`docs/devnet-setup.md`](docs/devnet-setup.md) and [`docs/deployment.md`](docs/deployment.md): deploying it.
-- [`docs/disclosure.md`](docs/disclosure.md): what existed before 14 September 2026 and what is new.
+- [`docs/security-review.md`](docs/security-review.md): findings and what was checked.
+- [`docs/adding-a-venue.md`](docs/adding-a-venue.md): plugging another venue into the aggregator.
 
-## What is real and what is demo
+## Real and demo
 
-- **Real:** the programs, the oracle logic, the aggregator, and the transactions, which are signed in the user's own
-  wallet.
-- **Demo:** the deployed programs use short timers so a market lives about ten minutes, and match results come from
-  a labelled mock feed. Panta runs on mainnet, everything else on devnet.
+- **Real:** the programs, the oracle logic, the aggregator and the transactions, signed in the user's own wallet.
+- **Demo:** devnet builds use short timers so a market lives about twenty minutes, and match results come from a
+  labelled mock feed. Panta runs on mainnet; everything else on devnet.
 
-## Security notes
+No private key is stored in this repository. Roots and the guardian are compiled in as public keys only.
 
-No private key is stored in this repository. The roots and guardian are compiled in as public keys only; demo hot
-keys exist only on the machine or hosting account that runs the demo. `localnet` builds use throwaway keys and must
-never be deployed to a public cluster (the devnet build script refuses a binary that contains one).
+Built on [pm-AMM](https://github.com/sparkfun-labs/pm-amm) (MIT) and its SDK,
+[Manifest](https://github.com/CKS-Systems/manifest) and [Pinocchio](https://github.com/anza-xyz/pinocchio).

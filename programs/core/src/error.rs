@@ -41,11 +41,11 @@ pub enum MetisError {
     SlippageExceeded = 9,
 
     /// place_bet's deposit exceeds Config.max_in_bps_of_vault's share of the
-    /// market's priced depth (docs/mvp.md 1.2/1.6's sizing cap).
+    /// market's priced depth (docs/formulas.md §5's sizing cap).
     TradeCapExceeded = 10,
 
     /// place_bet's deposit, once executed, would move probability by more
-    /// than MAX_PRICE_IMPACT_BPS — docs/mvp.md 1.2's forward-only hard
+    /// than MAX_PRICE_IMPACT_BPS — docs/formulas.md §5.3's forward-only hard
     /// impact ceiling. Never an inversion: this checks the trade that
     /// already happened, it never solves for a deposit size.
     PriceImpactExceeded = 11,

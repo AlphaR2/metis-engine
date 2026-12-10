@@ -114,12 +114,12 @@ impl Rpc {
     // on a state that old misses the latest trades and fails the venue's slippage check.
     pub async fn account(&self, address: &Pubkey) -> Result<Option<Vec<u8>>, AdapterError> {
         let result = self.call("getAccountInfo", json!([address.to_string(), { "encoding": "base64", "commitment": "confirmed" }])).await?;
-        Ok(result
+        result
             .pointer("/value/data/0")
             .and_then(Value::as_str)
             .map(|s| BASE64.decode(s))
             .transpose()
-            .map_err(|e| AdapterError::Parse(format!("metis rpc getAccountInfo: {e}")))?)
+            .map_err(|e| AdapterError::Parse(format!("metis rpc getAccountInfo: {e}")))
     }
 
     /// Several accounts at once; `None` for any that don't exist. Same order as `addresses`.
@@ -164,10 +164,8 @@ impl Rpc {
                 .and_then(|i| i.pointer("/tokenAmount/amount"))
                 .and_then(Value::as_str)
                 .and_then(|s| s.parse::<u64>().ok());
-            if let (Some(mint), Some(amount)) = (mint, amount) {
-                if amount > 0 {
-                    *balances.entry(mint).or_default() += amount;
-                }
+            if let (Some(mint), Some(amount @ 1..)) = (mint, amount) {
+                *balances.entry(mint).or_default() += amount;
             }
         }
         Ok(balances)

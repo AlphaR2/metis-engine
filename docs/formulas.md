@@ -1,38 +1,8 @@
 # Metis — Formula Reference
 
-Every formula referenced in `research.md` and `mvp.md`, in one place, with variables defined
-once. This is a reference document, not a decision record — see `research.md` for what's
-actually agreed and `mvp.md` for what's locked for implementation.
-
-## Where this document sits relative to codegen (Shank / Codama)
-
-Metis is one engine among several a unified SDK will front (alongside other prediction-market
-engines). That SDK will use Shank annotations on `metis-core`'s account structs and instruction
-args, run through Codama, to auto-generate typed clients — account decoders, instruction
-builders, discriminator constants — across whatever languages the SDK targets.
-
-**None of that generates anything in this document.** Shank/Codama only ever sees the *shape*
-of an account or instruction — field names, types, byte layout. Every formula below is *derived*
-business logic sitting on top of that data (a probability from a share count, a maximum deposit
-from a curve cost) — there is no annotation that produces it, and there never will be, because
-it isn't wire format, it's math.
-
-Consequences, stated plainly so they don't get lost:
-
-- **Every formula here must be hand-ported**, once per language the SDK's engine-agnostic API
-  layer needs to run in. Codama generating a `Market` decoder for TypeScript does not give you
-  `max_deposit` in TypeScript — that's a second, separate, deliberate port of §5.3 below.
-- **Each port must match its own engine's on-chain arithmetic exactly**, not approximately. A
-  floating-point re-implementation of an integer formula (e.g. `Math.pow` instead of exact
-  `isqrt`-based squaring at `r=2`) can silently disagree with what the program actually enforces
-  — this already happened once in this project's own tooling and was fixed by special-casing the
-  exact-integer path. Any new port needs the same discipline: exact match to the on-chain method,
-  not a numerically-close approximation.
-- **This is a per-engine cost, not a one-time cost.** Metis, Panta, World, and whatever else the
-  SDK eventually fronts each have their own curve, their own cap mechanism, their own formulas —
-  each needs its own hand-verified port. A shared SDK interface (e.g. `get_max_trade`,
-  `preview_settlement`) can standardize the *shape* every engine adapter exposes, but never the
-  *math* underneath it, since that's specific to each engine's actual program.
+Every formula the market program uses, in one place, with variables defined once. Any off-chain
+port (the aggregator's quotes, an SDK) must match the program's integer arithmetic exactly, not
+approximately.
 
 **Notation used throughout:**
 
@@ -87,7 +57,7 @@ How far a trade of size `D` moves the probability of the side it buys, starting 
 
 **Finding, not formula:** impact depends only on `D/C` and `r` — absolute market size never
 enters. A trade that is `X`% of depth produces the same impact at every market size, forever
-(`research.md` §5.1).
+.
 
 ---
 
@@ -124,7 +94,7 @@ if it held **$620**, while the vault (real backing) still only holds $20.
 
 > `backing_gap = pricing_depth ⁄ real_backing`
 
-Self-neutralises as real trading accumulates (`research.md` §5.2): this ratio falls from
+Self-neutralises as real trading accumulates: this ratio falls from
 ~7–8× at open toward ~1.0× as the market matures. No decay logic is needed — real trading
 dilutes the virtual offset's influence on its own.
 
@@ -137,7 +107,7 @@ dilutes the virtual offset's influence on its own.
 > `D_max = flat_dollar_ceiling`
 
 Fixed, requires a separate lift/graduation rule once the market matures. Tested and found to
-need a lift that was itself hard to tune correctly (`research.md` §4.1a, §5.3).
+need a lift that was itself hard to tune correctly.
 
 ### 5.2 Relative cap (candidate b)
 
@@ -145,7 +115,7 @@ need a lift that was itself hard to tune correctly (`research.md` §4.1a, §5.3)
 
 `α` = chosen fraction (e.g. `0.08` for 8%). Cheap, one multiply-compare, scales automatically
 with the market. **Confirmed by direct testing not to guarantee a hard impact ceiling** — see
-§6 below, and `mvp.md` §1.2.
+§6 below,.
 
 ### 5.3 Impact-guard (candidate c) — the chosen mechanism
 
@@ -166,11 +136,10 @@ the current state (no search, closed form).
 
 At `r = 2`, the `^(−1/r)` power is `^(−1/2)` — an inverse square root, computable exactly
 on-chain via the program's existing integer `isqrt`. Any other `r` needs its own proven
-exact-integer method for this power before the guard can be trusted on-chain (open — see
-`mvp.md`).
+exact-integer method for this power before the guard can be trusted on-chain.
 
 If `(1 − P_i) ≤ limit`, the side cannot move `limit` further from its current position at all,
-so no cap applies (§6 of `research.md`).
+so no cap applies.
 
 ---
 
@@ -214,18 +183,12 @@ never part of the pot or the denominator.
 Not derived from the curve — these are policy ceilings bounding what `Config` is ever allowed
 to hold.
 
-**Implemented today, in `constants.rs`:**
+From `programs/core/src/constants.rs`:
 
 | Constant | Value | Bounds |
 | --- | --- | --- |
 | `BPS_DENOMINATOR` | `10_000` (100.00%) | The ceiling every bps field is measured against |
-| `MAX_SLIPPAGE_LIMIT_BPS` | `2,000` (20.00%) | `Config.slippage_limit_bps` |
-| `MAX_PRICE_IMPACT_BPS` | `1,000` (10.00%) | The trade cap's impact ceiling — mirrors `research.md` §3.4's "10 pp, never exceeded" |
-
-**Decided, not yet implemented** (`mvp.md` §1.1 — needs a `Config` field split before these can
-exist in code):
-
-| Constant | Value | Bounds |
-| --- | --- | --- |
-| `MAX_FEE_PRIMARY_BPS` | `50` (0.50%) | A future `Config.fee_primary_bps` (AMM fee) |
-| `MAX_FEE_TAKER_BPS` | `50` (0.50%) | A future secondary-market taker fee |
+| `MAX_FEE_PRIMARY_BPS` | `50` (0.50%) | The per-bet fee |
+| `MAX_RAKE_BPS` | `300` (3.00%) | The rake taken from the pot at settlement |
+| `MAX_PROTOCOL_SHARE_BPS` | `5_000` (50.00%) | The protocol's share of revenue |
+| `MAX_PRICE_IMPACT_BPS` | `1_000` (10.00%) | The trade cap's impact ceiling |

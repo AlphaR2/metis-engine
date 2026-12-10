@@ -170,7 +170,7 @@ pub fn process_place_bet(accounts: &mut [AccountView], data: &[u8]) -> ProgramRe
         }
 
         // Priced view: real shares plus this market's frozen virtual offset
-        // (docs/mvp.md 1.4). Every curve call below uses this, never
+        // (docs/formulas.md §4). Every curve call below uses this, never
         // market_state.outcome_shares directly — that field stays read-only,
         // which is what the write-back and payouts read.
         // basically call `priced_shares` function and feed 
@@ -189,7 +189,7 @@ pub fn process_place_bet(accounts: &mut [AccountView], data: &[u8]) -> ProgramRe
         }
 
         // Trade-size cap, measured against priced depth rather than raw
-        // vault balance (docs/mvp.md 1.2/1.6) — scales with the market's
+        // vault balance (docs/formulas.md §5) — scales with the market's
         // true curve depth, real + virtual, not just dollars sitting in the
         // vault. Early on this is what stops a whale swinging the whole
         // market in one shot. Config guarantees the cap is never 0 (off).
@@ -210,13 +210,13 @@ pub fn process_place_bet(accounts: &mut [AccountView], data: &[u8]) -> ProgramRe
 
         let delta = quote.shares_received;
 
-        // docs/mvp.md 1.5: caller-supplied, r-agnostic guard against a
+        // docs/formulas.md §6: caller-supplied, r-agnostic guard against a
         // stale quote. The user share protection parameter. 
         if delta < args.min_shares_out {
             return Err(MetisError::SlippageExceeded.into());
         }
 
-        // docs/mvp.md 1.2: forward-only hard impact ceiling.
+        // docs/formulas.md §5.3: forward-only hard impact ceiling.
         // check that the price impact is not too high 
         // (MAX_PRICE_IMPACT_BPS is 10pp), if it is, reject the trade.
 

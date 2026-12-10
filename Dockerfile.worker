@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # The hosted worker (see devnet/worker.sh): oracle keepers, crank and mock providers, in one container.
-# Rust tools plus the bash/python scripts that drive them, and the Node in-play keeper (pm-AMM); no HTTP service. Build from this directory:
+# Rust tools plus the bash/python scripts that drive them, the Node in-play keeper (pm-AMM), and the demo director (the one HTTP service: the website's demo and faucet). Build from this directory:
 #     docker build -f Dockerfile.worker -t metis-worker .
 #
 # BEFORE building, devnet/set-roots.sh must have been run: the programs' trust roots are compiled into
@@ -28,10 +28,12 @@ RUN apt-get update \
 WORKDIR /app
 COPY devnet ./devnet
 COPY tools/inplay-keeper/*.cjs tools/inplay-keeper/package.json ./tools/inplay-keeper/
+COPY tools/demo-director/director.cjs ./tools/demo-director/
 COPY --from=keeper /k/node_modules ./tools/inplay-keeper/node_modules
 # where devnet/common.sh looks for the tools of the devnet build
 COPY --from=build /out/metis-ops /out/oracle-keeper ./target/bin-devnet/debug/
 ENV NET=devnet DEMO_KEYS=/data/keys
+EXPOSE 8090
 # Run as root so a mounted volume at /data is writable; the container holds only devnet demo keys.
 # The /data volume is added in the Railway dashboard (a Dockerfile VOLUME instruction is rejected there).
 ENTRYPOINT ["bash", "/app/devnet/worker.sh"]

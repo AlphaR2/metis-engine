@@ -144,8 +144,7 @@ pub struct VenueCapabilities {
     pub supports_category_filter: bool,
     /// false if the venue's cursor pagination does not actually advance - the symptom is
     /// `nextCursor` coming back constant, so following it re-serves page 1 indefinitely (this is
-    /// exactly what Panta did until it was fixed venue-side on 2026-09-28; verified live in
-    /// `scripts/check-panta.sh`). The refresh detects an unchanged cursor generically regardless
+    /// exactly what Panta did until it was fixed venue-side on 2026-09-28). The refresh detects an unchanged cursor generically regardless
     /// of this flag, but recording it here keeps the behaviour visible rather than buried as a
     /// surprise.
     pub cursor_pagination_advances: bool,

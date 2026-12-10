@@ -3310,6 +3310,7 @@ dependencies = [
  "base64 0.22.1",
  "bs58",
  "bytemuck",
+ "futures",
  "litesvm 0.16.0",
  "metis-core",
  "metis-oracle",

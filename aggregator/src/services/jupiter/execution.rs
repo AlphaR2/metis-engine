@@ -14,7 +14,7 @@
 //!
 //! ## On slippage
 //!
-//! `docs/mvp.md` §1.5 locks a caller-supplied bound for the in-house AMM, so that a race which
+//! `docs/formulas.md` §6 locks a caller-supplied bound for the in-house AMM, so that a race which
 //! moves the price past the user's tolerance reverts rather than filling badly. **Jupiter offers no
 //! equivalent request parameter** — checked against its OpenAPI spec: `maxBuyPriceUsd`,
 //! `slippageBps` and `maxSlippageBps` are all *response* fields it computes.

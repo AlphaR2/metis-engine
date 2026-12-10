@@ -104,10 +104,8 @@ pub fn venue_url_dir(base_url: &str, segments: &[&str]) -> Result<reqwest::Url, 
 pub fn api_key_headers(name: &'static str, key: &str) -> reqwest::header::HeaderMap {
     let mut headers = reqwest::header::HeaderMap::new();
     let key = key.trim();
-    if !key.is_empty() {
-        if let Ok(value) = reqwest::header::HeaderValue::from_str(key) {
-            headers.insert(reqwest::header::HeaderName::from_static(name), value);
-        }
+    if let (false, Ok(value)) = (key.is_empty(), reqwest::header::HeaderValue::from_str(key)) {
+        headers.insert(reqwest::header::HeaderName::from_static(name), value);
     }
     headers
 }

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["programs/*", "tools/*", "aggregator", "authority"]
-# tools/inplay-keeper is a Node service, not a crate.
-exclude = ["tools/inplay-keeper"]
+# tools/inplay-keeper and tools/demo-director are Node services, not crates.
+exclude = ["tools/inplay-keeper", "tools/demo-director"]
 
 [workspace.dependencies]
 metis-authority = { path = "authority" }

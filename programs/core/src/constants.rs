@@ -33,7 +33,7 @@ pub const PRIMARY_WINDOW_SECS: i64 = 0;
 /// Curvature is fixed at r = 2 for mvp.
 pub const CURVATURE_R: u8 = 2;
 
-/// Virtual-liquidity multiple k (docs/mvp.md 1.4): virtual_per_side =
+/// Virtual-liquidity multiple k (docs/formulas.md §4): virtual_per_side =
 /// k × (seed / 2^(1/r)).
 /// Employed Virtual Liq as per research from pump fun etc. 
 /// 30 is a reasonable starting point for the MVP, but this will
@@ -72,16 +72,8 @@ pub const MAX_RAKE_BPS: u16 = 300;
 /// seed) and the platform; a compromised root key can't route every fee to the treasury. 5_000 = 50.00%.
 pub const MAX_PROTOCOL_SHARE_BPS: u16 = 5_000;
 
-/// Ceiling on Config.max_in_bps_of_vault. Mirrors docs/research.md 3.4's
-/// "10 pp hard ceiling, never exceeded by any reachable trade" 
-/// 1000 = 10.00%. 
-/// 
-/// With 15% of the vault being the max and must not be practically hit anywhere in the system. 
-/// This means that a single trade can never move more than 10% of the vault, 
-/// which is a reasonable limit to prevent market manipulation and ensure liquidity. 
-/// This limit is also in line with industry standards for decentralized exchanges and automated market makers, where large trades can have a significant impact on prices and liquidity. 
-/// 
-/// By setting a hard ceiling on the maximum percentage of the vault that can be used in a single trade, we can help maintain a fair and stable trading environment for all users.
+/// Hard ceiling on one bet's price impact: no reachable trade moves a side's price by more
+/// than 10 percentage points (docs/formulas.md §5.3). 1_000 = 10.00%.
 pub const MAX_PRICE_IMPACT_BPS: u16 = 1_000;
 
 const _: () = assert!(MAX_FEE_PRIMARY_BPS <= BPS_DENOMINATOR);
@@ -107,7 +99,7 @@ pub const CANCEL_AFTER_SECS: i64 = 7 * 24 * 60 * 60;
 /// Shortened for the local rehearsal build only (see the `localnet` feature), so a whole
 /// market life fits in minutes. Every other build uses the real value above.
 #[cfg(feature = "short-timers")]
-pub const CANCEL_AFTER_SECS: i64 = 600;
+pub const CANCEL_AFTER_SECS: i64 = 1200;
 
 /// How long after settlement or cancellation holders have to claim before the market can be
 /// closed and its dust swept.

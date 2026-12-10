@@ -30,7 +30,7 @@ export PANTA_API_KEY=$panta_key
 export METIS_RPC_URL=$RPC_URL METIS_PROGRAM_ID=$CORE METIS_CONFIG=$CFG
 # In-play (pm-AMM): the aggregator trusts only pm-AMM markets created by our keeper's key. A public address, not a secret.
 if [ -z "${METIS_INPLAY_AUTHORITY:-}" ] && [ -f "$D/inplay-keeper.json" ]; then export METIS_INPLAY_AUTHORITY=$(P inplay-keeper); fi
-export REFRESH_INTERVAL_SECS=${REFRESH_INTERVAL_SECS:-30}
+export REFRESH_INTERVAL_SECS=${REFRESH_INTERVAL_SECS:-10}
 export PORT=${PORT:-8080}
 # The demo is about building and signing real transactions, so these default ON here whatever the .env
 # says (a .env written for read-only browsing has them false). Set them to false to run read-only.

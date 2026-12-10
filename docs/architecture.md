@@ -1,11 +1,10 @@
-# Metis — how it works now
-
-This is the current design. [mvp.md](mvp.md) and [plan.md](plan.md) are the earlier plans and are
-kept for their reasoning, but where they disagree with this file, this file is right.
+# Metis — how it works
 
 ## What it is
 
-A football prediction-market engine on Solana, made of:
+A prediction-market engine on Solana. Liquidity comes by matching first (a pari-mutuel pool before
+the event), then by capital (a pm-AMM live market once it starts), and one oracle settles both.
+Football is the first use case. It is made of:
 
 | Piece | What it does |
 |---|---|
@@ -14,8 +13,10 @@ A football prediction-market engine on Solana, made of:
 | `authority` | Shared trust code: three root signers, one guardian, delegated attestations, pause/unpause. Both programs use it. |
 | `tools/oracle-keeper` | Off-chain: the **keeper** reads sports-data providers and reports to the oracle; the **crank** moves every market through its life. |
 | `tools/metis-ops` | Setup and operator commands: trust accounts, attestations, market creation, claims, pause/unpause. |
+| `tools/inplay-keeper` | Off-chain: opens a pm-AMM live market for each Metis market at kickoff, resolves it from the settled Metis result, then withdraws its liquidity. |
 | `aggregator` | The HTTP service. `metis` is one venue next to Panta and Jupiter: catalog, quotes, unsigned buy/sell/claim/create transactions. |
-| Manifest (external) | The order books where holders trade shares after betting closes. Not ours; the real, audited program. |
+| pm-AMM (external) | The live-market AMM ([pm-AMM](https://github.com/sparkfun-labs/pm-amm), MIT). Our keeper is the market authority; the oracle's result decides how it resolves. |
+| Manifest (external) | Order books created at kickoff. Market buy/sell is wired up; limit orders are built but not shown in the app yet. |
 
 ## One market's life
 
@@ -38,18 +39,23 @@ create ──► Open ──(primary_end)──► Closed ──(oracle final + 
    actually pays, not the curve's price.
 3. **Books open** at kickoff. `close_primary` (operator) revokes mint and freeze authority on both outcome
    mints and creates two Manifest order books by CPI (Team A/USDC, Team B/USDC) at addresses
-   derived from the market. Holders trade there; the aggregator buys and sells through Manifest
-   swaps.
-4. **Result.** The oracle finalises when two reporters agree on the 90-minute score. It is
+   derived from the market.
+4. **Live.** The in-play keeper sees the closed pool and opens a pm-AMM market priced at the pool's
+   closing odds, seeded from its own balance. Its id is the first 6 bytes of the Metis market
+   address, so anyone can find it; the aggregator trusts it only if the keeper's key created it.
+   Buys after kickoff route there, and a pool holder can lock in profit by buying the other side.
+5. **Result.** The oracle finalises when two reporters agree on the 90-minute score. It is
    immutable after that, except for a two-root override inside 24 h.
-5. **Settle.** After the market's own dispute window, `settle_market` works out the winner from
+6. **Settle.** After the market's own dispute window, `settle_market` works out the winner from
    the oracle and the market's condition (nobody passes a winner), records the rake and what each
    party is owed, and sets the payout pool. Winners `claim`: `shares × payout_pool / winning
-   shares`.
-6. **Or cancel.** A voided oracle, or no result `CANCEL_AFTER_SECS` after kickoff, cancels; two
+   shares`. The keeper then resolves the pm-AMM market to the same winner, and live winners claim
+   there.
+7. **Or cancel.** A voided oracle, or no result `CANCEL_AFTER_SECS` after kickoff, cancels; two
    roots can also cancel any unsettled market. Everyone is refunded pro rata over all shares,
-   fees included (`claim_refund`).
-7. **Wind down.** The protocol's share is swept to the treasury (operator). The creator claims
+   fees included (`claim_refund`). pm-AMM has no void outcome, so the keeper withdraws its
+   liquidity and leaves that live market unresolved.
+8. **Wind down.** The protocol's share is swept to the treasury (operator). The creator claims
    their own fees (anyone-signed, only ever to the creator). After `CLAIM_WINDOW_SECS` (90 d)
    `close_market` returns the rent and sends any remaining dust, **including winnings nobody
    claimed**, to the treasury.
@@ -84,7 +90,7 @@ program id or a seed.
 | `treasury`, `quote_mint` | high friction: `update_config_critical` needs **two distinct roots** |
 
 The `localnet` build shortens the timers (dispute 20 s, grace 120 s,
-creator claim 180 s, claim window 300 s, cancel after 600 s; oracle lead 30 s, override 120 s) so
+creator claim 180 s, claim window 300 s, cancel after 1200 s; oracle lead 30 s, override 120 s) so
 a whole life fits in minutes. It also uses throwaway keys. It is never deployed anywhere real.
 
 ## Who may do what
@@ -122,8 +128,8 @@ creator's stays in the vault until they claim it (so `close_market` waits for it
 ## The aggregator's `metis` venue
 
 Reads the program's accounts straight from chain (no API), quotes in payout terms, builds the
-unsigned transactions: buy (`place_bet`), sell (a Manifest swap), claim or refund (with the maker's
-Manifest seat balances withdrawn first), creator-fee claim, and market creation in two steps
+unsigned transactions: buy (`place_bet` before kickoff, a pm-AMM swap after), lock in profit (a
+pm-AMM hedge), claim or refund (pool and live), creator-fee claim, and market creation in two steps
 (`POST /execution/markets` with `venue_params.step` = `create`, then `metadata`). The wallet is
 the only signer; the aggregator never signs or broadcasts. Catalog prices are break-even
 probabilities for a stated bet size; on the books they come from the cheapest ask, and are absent
@@ -131,8 +137,7 @@ when nobody is selling.
 
 ## Running it
 
-- Local rehearsal on a real validator: [localnet/README.md](../localnet/README.md) and `just localnet-*`.
-- Devnet / mainnet: [deploy/deploy.sh](../deploy/deploy.sh) (build, deploy, init, attest, verify).
-- Keeper and crank: [runbook.md](runbook.md).
+- Local rehearsal: `NET=local devnet/local-validator.sh`, then the same `devnet/` scripts with `NET=local`.
+- Devnet: the scripts in `devnet/` (`00-build.sh`, `01-setup.sh`, `02-start.sh`, `verify.sh`).
+- Mainnet: [deploy/deploy.sh](../deploy/deploy.sh) (build, deploy, init, attest, verify).
 - Review notes and open decisions: [security-review.md](security-review.md).
-- The crank costs real SOL: [fee-layer-proposal.md](fee-layer-proposal.md).
