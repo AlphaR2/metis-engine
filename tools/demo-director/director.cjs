@@ -4,7 +4,8 @@
 //
 //   GET  /v1/config                   what the demo offers: modes, faucet amounts, timers
 //   POST /v1/faucet   {wallet, ip}    metered: 0.05 SOL (topped up to that) + 500 eUSDC per wallet per 24 h
-//   POST /v1/matches  {mode, ip}      mode "mock" | "real": registers an oracle fixture and opens a market
+//   GET  /v1/fixtures                 the matches a guest may pick from, for mock and for real
+//   POST /v1/matches  {mode, fixture, ip}  mode "mock" | "real", fixture an id from /v1/fixtures: registers an oracle fixture, opens a market, and sends the simulated agents in
 //   GET  /v1/matches/:id              where the match is: stage, oracle phase and score, market status
 //   POST /v1/matches/:id/play {outcome}   mock only: "plays" the match to full time (home | draw | away)
 //   GET  /v1/wallet/:address          a wallet's devnet SOL and eUSDC (read-only)
@@ -144,7 +145,14 @@ async function topUpUsdc(owner, below, to) {
 }
 
 // ── matches ──────────────────────────────────────────────────────────────────────────────────────────────────────
-const TEAMS = [["Nigeria", "Ghana"], ["Senegal", "Cameroon"], ["Egypt", "Morocco"], ["Ivory Coast", "Algeria"], ["Brazil", "Argentina"], ["France", "Spain"]];
+const TEAMS = [["Nigeria", "Ghana"], ["Senegal", "Cameroon"], ["Egypt", "Morocco"], ["Ivory Coast", "Algeria"], ["Brazil", "Argentina"], ["France", "Spain"],
+  ["Germany", "Italy"], ["England", "Netherlands"], ["Portugal", "Belgium"], ["Mexico", "USA"]];
+const mockList = () => TEAMS.map(([home, away], i) => ({ id: `m${i}`, home, away, competition: "Mock match" }));
+// what a guest may pick from: the real ones show no score (the result is the point of the demo)
+const fixtureList = () => ({
+  mock: mockList(),
+  real: realList().map((m) => ({ id: String(m.id), home: m.home, away: m.away, competition: m.competition || "" })),
+});
 const OUTCOMES = { home: [2, 1], draw: [1, 1], away: [0, 2] };
 const files = () => [1, 2].map((i) => path.join(RUN, `mock-${i}.json`));
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return d; } };
@@ -160,7 +168,7 @@ function nextNonce() {
   return n;
 }
 
-async function createMatch(mode, rawIp) {
+async function createMatch(mode, rawIp, fixture) {
   const ip = knownIp(rawIp);
   if (mode === "real" && !realReady()) throw httpErr(409, "The real-result option isn't set up on this server.");
   if (mode !== "mock" && mode !== "real") throw httpErr(400, "mode must be mock or real");
@@ -172,8 +180,12 @@ async function createMatch(mode, rawIp) {
   // Opening a match is a few finalized transactions (about a minute), so the request answers at once with a match
   // that is still "creating"; the page polls it. The kickoff leaves room for that minute before the pool opens.
   // Guests' matches open side by side: each is its own fixture and market, and nonces are handed out in order.
-  const real = mode === "real" ? pick(realList()) : null;
-  const [home, away] = real ? [real.home, real.away] : pick(TEAMS);
+  const chosenReal = mode === "real" && fixture ? realList().find((m) => String(m.id) === String(fixture)) : null;
+  if (mode === "real" && fixture && !chosenReal) throw httpErr(404, "That match isn't available any more. Pick another.");
+  const chosenMock = mode === "mock" && fixture ? mockList().find((m) => m.id === String(fixture)) : null;
+  if (mode === "mock" && fixture && !chosenMock) throw httpErr(404, "That match isn't available any more. Pick another.");
+  const real = mode === "real" ? chosenReal || pick(realList()) : null;
+  const [home, away] = real ? [real.home, real.away] : chosenMock ? [chosenMock.home, chosenMock.away] : pick(TEAMS);
   const id = `${mode === "real" ? "R" : "M"}${now()}${Math.floor(Math.random() * 90 + 10)}`;
   const kickoff = now() + CREATE_SECS + POOL_SECS;
   const s = { id, mode, home, away, market: null, oracle: null, root: null, kickoff, created: now(), ip: ip || "", liveEndsAt: kickoff + LIVE_SECS, resultAt: kickoff + LIVE_SECS - RESULT_EARLY, played: null, done: false, error: null };
@@ -198,6 +210,7 @@ async function createMatch(mode, rawIp) {
     if (!market) throw new Error(`create-market: ${made.slice(-200)}`);
     s.market = market; save();
     log("match", id, mode, `${home} v ${away}`, market);
+    runCrowd(s).catch((e) => log("crowd", id, e.message));
   })().catch((e) => {
     log("create failed", id, e.message);
     s.error = "The match couldn't be opened. Start another."; s.done = true; save();
@@ -205,6 +218,74 @@ async function createMatch(mode, rawIp) {
   return view(s, {});
 }
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
+
+// ── the crowd: simulated agents that back a side in the pool before the guest does ─────────────────────────────────
+// Each agent is a real wallet with test money, so its bet is a real transaction in the pool. They are labelled agents
+// everywhere; nobody is told they are people.
+const AGENTS = [
+  { name: "Atlas", style: "backs the favourite", lean: 0.7, stakes: [20, 30, 40] },
+  { name: "Nova", style: "fades the crowd", lean: 0.35, stakes: [10, 15, 25] },
+  { name: "Quill", style: "small, steady stakes", lean: 0.55, stakes: [5, 8, 10] },
+  { name: "Helix", style: "follows the pool", lean: 0.6, stakes: [12, 18, 25] },
+  { name: "Mira", style: "waits, then commits", lean: 0.5, stakes: [15, 20, 35] },
+  { name: "Rook", style: "big and bold", lean: 0.45, stakes: [30, 45, 60] },
+];
+const CROWD_SOL = Number(env("CROWD_SOL", "0.05"));       // an agent's SOL top-up when it runs low
+const CROWD_USDC = Number(env("CROWD_USDC", "400"));      // an agent's eUSDC stock
+const AGENT_DIR = path.join(D, "agents");
+let agentKeys = null;
+function agents() {
+  if (agentKeys) return agentKeys;
+  fs.mkdirSync(AGENT_DIR, { recursive: true, mode: 0o700 });
+  agentKeys = AGENTS.map((a) => {
+    const file = path.join(AGENT_DIR, `${a.name.toLowerCase()}.json`);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify(Array.from(Keypair.generate().secretKey)), { mode: 0o600 });
+    const key = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(file, "utf8"))));
+    return { ...a, file, key };
+  });
+  return agentKeys;
+}
+// keeps every agent stocked: eUSDC is ours to mint; SOL comes from the faucet's pool while it is above its floor
+async function stockAgents() {
+  const all = agents();
+  const pool = (await conn.getBalance(faucet.publicKey)) / LAMPORTS_PER_SOL;
+  let spare = pool - FAUCET_FLOOR_SOL - 0.5;
+  for (const a of all) {
+    try {
+      const have = (await conn.getBalance(a.key.publicKey)) / LAMPORTS_PER_SOL;
+      if (have < CROWD_SOL * 0.6 && spare > CROWD_SOL) {
+        const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: faucet.publicKey, toPubkey: a.key.publicKey, lamports: Math.round(CROWD_SOL * LAMPORTS_PER_SOL) }));
+        await exclusive(() => sendAndConfirmTransaction(conn, tx, [faucet]));
+        spare -= CROWD_SOL;
+      }
+      await topUpUsdc(a.key.publicKey, Math.round(CROWD_USDC / 2), CROWD_USDC);
+    } catch (e) { log("stock agent", a.name, e.message); }
+  }
+}
+// a small fixed hash, so the same match always draws the same crowd
+const hash = (text) => { let h = 2166136261; for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function runCrowd(s) {
+  if (!s.market) return;
+  s.crowd = s.crowd || [];
+  const order = agents().slice().sort((a, b) => hash(s.id + a.name) - hash(s.id + b.name));
+  let at = now() + 2;
+  for (const a of order) {
+    const h = hash(`${s.id}:${a.name}`);
+    const side = (h % 100) / 100 < a.lean ? 0 : 1;               // 0 backs "home win", 1 backs "draw or away"
+    const usdc = a.stakes[(h >>> 8) % a.stakes.length];
+    at += 5 + (h % 5);                                           // 5 to 9 seconds apart, so the pool visibly fills
+    if (at > s.kickoff - 12) break;                              // never at the last moment: the guest gets the open window
+    await sleep(Math.max(0, at - now()) * 1000);
+    if (s.error || now() > s.kickoff - 8) break;
+    try {
+      await exec(OPS, ["bet", "--bettor", a.file, "--market", s.market, "--mint", MINT.toBase58(), "--side", String(side), "--usdc", String(usdc)], { RPC_URL });
+      s.crowd.push({ agent: a.name, style: a.style, side, usdc, at: now() });
+      save();
+    } catch (e) { log("agent bet failed", a.name, e.message.slice(0, 160)); }
+  }
+}
 
 function play(s, outcome, auto) {
   if (s.mode !== "mock") throw httpErr(409, "A real result can't be played: it comes from the provider.");
@@ -252,6 +333,7 @@ function view(s, v) {
     id: s.id, mode: s.mode, home: s.home, away: s.away, market: s.market, kickoff: s.kickoff, liveEndsAt: s.liveEndsAt,
     stage, now: t, played: s.played, error: s.error, canPlay: !!s.market && s.mode === "mock" && !s.played && t >= s.kickoff && stage !== "settled" && stage !== "cancelled",
     autoPlayAt: s.mode === "mock" ? s.resultAt : null, resultAt: s.resultAt, oracle: v.oracle || null, marketStatus: v.market ? v.market.status : null,
+    crowd: s.crowd || [],
     resultSource: s.mode === "real" ? "football-data.org (a finished real match)" : "mock provider (labelled)",
   };
 }
@@ -302,7 +384,8 @@ const server = http.createServer(async (rq, res) => {
       });
     }
     if (rq.method === "POST" && p === "/v1/faucet") { const b = await body(rq); return send(res, 200, await grant(b.wallet, String(b.ip || ""))); }
-    if (rq.method === "POST" && p === "/v1/matches") { const b = await body(rq); return send(res, 200, await createMatch(b.mode, String(b.ip || ""))); }
+    if (rq.method === "GET" && p === "/v1/fixtures") return send(res, 200, fixtureList());
+    if (rq.method === "POST" && p === "/v1/matches") { const b = await body(rq); return send(res, 200, await createMatch(b.mode, String(b.ip || ""), b.fixture === undefined ? "" : String(b.fixture).slice(0, 20))); }
     const w = p.match(/^\/v1\/wallet\/([1-9A-HJ-NP-Za-km-z]{32,44})(\/check)?$/);
     if (w && rq.method === "GET") {
       let owner;
@@ -348,6 +431,7 @@ server.listen(PORT, HOST, async () => {
       await topUpUsdc(creator.publicKey, 100, 1000);
       if (inplay) await topUpUsdc(inplay.publicKey, 300, 1000);
     } catch (e) { log("stock", e.message); }
+    try { await stockAgents(); } catch (e) { log("stock agents", e.message); }
   };
   stock(); setInterval(stock, 120000);
 });

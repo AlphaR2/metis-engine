@@ -12,7 +12,8 @@ Open infrastructure for prediction markets. Anyone can create a market on anythi
    settles, and the keeper resolves the pm-AMM market to the same winner. No single key picks the result.
 
 Football is the first use case. This repo is the engine: programs, oracle, API and keepers. The web app is
-[Metis-Markets](https://github.com/AlphaR2/Metis-Markets).
+[Metis-Markets](https://github.com/AlphaR2/Metis-Markets.git). The web repo is private: to get access, reach out
+to DanielAlphaR2.
 
 ## Built during the hackathon (Solana Perps & Prediction Markets, Dec 2026)
 
