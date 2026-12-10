@@ -5,7 +5,7 @@
 #
 # Environment (set on the host, never in the image):
 #   RPC_URL            a devnet RPC endpoint
-#   METIS_KEYS_B64     from devnet/pack-secrets.sh (unpacked once, into DEMO_KEYS)
+#   METIS_KEYS_B64     from devnet/pack-secrets.sh (unpacked into DEMO_KEYS on the first start and whenever it changes)
 #   DEMO_KEYS          where keys and state live: a persistent volume, default /data/keys
 #   DIRECTOR_TOKEN     shared with the website (DEMO_DIRECTOR_TOKEN): required, the demo director refuses without it
 #   FOOTBALL_DATA_KEY  optional: football-data.org token, enables the demo's "Real result" option
@@ -17,11 +17,16 @@ export DEMO_KEYS=${DEMO_KEYS:-/data/keys}
 : "${RPC_URL:?set RPC_URL to a devnet RPC endpoint}"
 
 mkdir -p "$DEMO_KEYS"; chmod 700 "$DEMO_KEYS"
-if [ ! -f "$DEMO_KEYS/operator.json" ]; then
+# The keys bundle is unpacked on the first start, and again whenever METIS_KEYS_B64 changes (a new deployment's
+# keys must replace the old ones on the volume, or the worker keeps running as the old deployment).
+BUNDLE_SUM=$(printf '%s' "${METIS_KEYS_B64:-}" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
+if [ ! -f "$DEMO_KEYS/operator.json" ] || { [ -n "${METIS_KEYS_B64:-}" ] && [ "$(cat "$DEMO_KEYS/.bundle.sha" 2>/dev/null)" != "$BUNDLE_SUM" ]; }; then
   : "${METIS_KEYS_B64:?set METIS_KEYS_B64 (from devnet/pack-secrets.sh) for the first start}"
+  rm -rf "$DEMO_KEYS/run" "$DEMO_KEYS/nonce" "$DEMO_KEYS/agents"   # state of a previous deployment: not valid with new keys
   # (a bundle packed on a Mac carries macOS file metadata that GNU tar warns about: harmless, so those lines are dropped)
   printf '%s' "$METIS_KEYS_B64" | base64 -d | tar -xzf - -C "$DEMO_KEYS" 2> >(grep -v "Ignoring unknown extended header" >&2 || true)
   chmod 600 "$DEMO_KEYS"/*.json
+  printf '%s' "$BUNDLE_SUM" > "$DEMO_KEYS/.bundle.sha"
   echo "keys unpacked into $DEMO_KEYS"
 fi
 
