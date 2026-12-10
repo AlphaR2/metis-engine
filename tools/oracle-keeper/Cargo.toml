@@ -35,6 +35,7 @@ solana-rpc-client = { workspace = true }
 solana-signer = { workspace = true }
 solana-transaction = { workspace = true }
 async-trait = { workspace = true }
+futures = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

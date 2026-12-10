@@ -24,7 +24,11 @@ Football is the first use case. This repo is the engine: programs, oracle, API a
     and builds live bets, lock-in, claims and positions, routed automatically after the event starts.
 - **Program:** betting runs until the event starts; 5 USDC minimum seed; fees split three ways (protocol /
   creator / platform). The old Meteora DBC backing path was removed.
-- **One token** (pm-AMM's devnet mUSDC) across both stages.
+- **One token**: the demo coin, eUSDC, across both stages. pm-AMM takes any 6-decimal coin; we mint our own so the
+  faucet is ours.
+- **Demo:** `tools/demo-director/` is the service behind the website's `/demo`: it opens a match for each guest, plays
+  mock matches, and meters the test-funds faucet (0.05 SOL + 500 eUSDC). Guests choose mock football data or a real
+  finished match read from football-data.org.
 - **Web:** live panel, Bet live, Lock in profit, live positions and claims, per-action wallet checks.
 
 **Existed before:** the pari-mutuel program, the two-reporter oracle, and the aggregator with Panta (mainnet).
@@ -49,6 +53,7 @@ at the pool's odds, live bet, lock-in, settlement by the oracle, pm-AMM resolved
   keepers
     tools/oracle-keeper   reporters and the crank that moves markets through their life
     tools/inplay-keeper   opens and resolves the pm-AMM live market
+    tools/demo-director   the demo's HTTP service: opens matches, plays mock ones, test-funds faucet
 ```
 
 ## Repository map
@@ -61,9 +66,10 @@ at the pool's odds, live bet, lock-in, settlement by the oracle, pm-AMM resolved
 | `aggregator` | `metis-api`: cross-venue catalog, quotes and unsigned transactions for every action. |
 | `tools/oracle-keeper` | Reporters and the crank. |
 | `tools/inplay-keeper` | The pm-AMM live-market keeper (Node). |
+| `tools/demo-director` | The demo's HTTP service for the website (Node, no dependencies of its own). |
 | `tools/metis-ops` | Setup and operator commands. |
 | `devnet/` | Build, deploy, initialise, verify and run, on devnet or a local validator (`NET=local`). |
-| `docs/` | Architecture, formulas, security review, deployment. |
+| `docs/` | Architecture, formulas, security review. |
 
 ## Run the tests
 
@@ -81,13 +87,12 @@ The litesvm tests load the compiled programs, so rebuild them after any program 
 - [`docs/architecture.md`](docs/architecture.md): how the pieces fit and one market's life.
 - [`docs/formulas.md`](docs/formulas.md): the curve and payout maths.
 - [`docs/security-review.md`](docs/security-review.md): findings and what was checked.
-- [`docs/devnet-setup.md`](docs/devnet-setup.md) and [`docs/deployment.md`](docs/deployment.md): deploying and hosting.
 - [`docs/adding-a-venue.md`](docs/adding-a-venue.md): plugging another venue into the aggregator.
 
 ## Real and demo
 
 - **Real:** the programs, the oracle logic, the aggregator and the transactions, signed in the user's own wallet.
-- **Demo:** devnet builds use short timers so a market lives about ten minutes, and match results come from a
+- **Demo:** devnet builds use short timers so a market lives about twenty minutes, and match results come from a
   labelled mock feed. Panta runs on mainnet; everything else on devnet.
 
 No private key is stored in this repository. Roots and the guardian are compiled in as public keys only.

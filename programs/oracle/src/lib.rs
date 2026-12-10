@@ -21,7 +21,7 @@ mod validation;
 #[cfg(not(feature = "no-entrypoint"))]
 pinocchio::entrypoint!(process_instruction);
 
-declare_id!("BM7jwCCXjBgRy5LPg1UG4iAPueAFK3bRxQRogD4Wzoub");
+declare_id!("H5wQkTLZcjrSssh7NeKygRTcwXqVYJRPGTUUqdkrmLj4");
 
 pub fn process_instruction(
     program_id: &Address,

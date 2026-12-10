@@ -14,7 +14,7 @@
 //   INPLAY_DURATION_SECS    in-play trading length after kickoff (default 6900 = 115 min).
 //                           Use ~420 for the demo fixture.
 //   PMAMM_PROGRAM_ID        default GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y
-//   PMAMM_COLLATERAL_MINT   default 3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ (devnet mUSDC)
+//   PMAMM_COLLATERAL_MINT   the quote mint of the Metis pools: pm-AMM markets are opened in the same coin (required)
 //   POLL_SECS               default 10. `--once` runs a single pass and exits.
 
 "use strict";
@@ -32,7 +32,7 @@ const run = promisify(execFile);
 const env = (k, d) => (process.env[k] && process.env[k].trim()) || d;
 
 const PROGRAM_ID = new PublicKey(env("PMAMM_PROGRAM_ID", "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"));
-const COLLATERAL = new PublicKey(env("PMAMM_COLLATERAL_MINT", "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ"));
+const COLLATERAL = new PublicKey(env("PMAMM_COLLATERAL_MINT"));
 const SEED_USDC = Number(env("INPLAY_SEED_USDC", "100"));
 const DURATION = Number(env("INPLAY_DURATION_SECS", "6900"));
 const POLL_SECS = Number(env("POLL_SECS", "10"));

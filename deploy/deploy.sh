@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploys the two programs and sets up their trust accounts on devnet or mainnet.
-# (A devnet DEMO, with short timers, uses devnet/00-build.sh .. 01-setup.sh instead: see docs/devnet-setup.md.)
+# (A devnet DEMO, with short timers, uses devnet/00-build.sh .. 01-setup.sh instead.)
 #
 #   deploy/deploy.sh devnet|mainnet <step>
 #
@@ -36,8 +36,8 @@ NET=${1:?usage: deploy.sh devnet|mainnet <step>}; STEP=${2:?step: build|deploy|i
 case $NET in devnet|mainnet) ;; *) echo "network must be devnet or mainnet"; exit 2;; esac
 : "${RPC_URL:?set RPC_URL}"
 OPS=target/release/metis-ops
-CORE=79uea7X34YHRUQFkLAR5rwupHQf6Z7ASbBGfzxRDu8ws
-ORACLE=BM7jwCCXjBgRy5LPg1UG4iAPueAFK3bRxQRogD4Wzoub
+CORE=D9qzpMLYPvUXv9GTtoQ61PdLDeLkrjs83chFHvbusnCd
+ORACLE=H5wQkTLZcjrSssh7NeKygRTcwXqVYJRPGTUUqdkrmLj4
 need() { for v in "$@"; do [ -n "${!v:-}" ] || { echo "set $v"; exit 2; }; done; }
 
 if [ "$NET" = mainnet ] && [ "${I_UNDERSTAND_THIS_IS_MAINNET:-}" != yes ]; then

@@ -4,7 +4,7 @@
 #
 #   devnet/pack-secrets.sh
 #
-# What goes in: operator, the two reporters, creator, bettors, maker, treasury, the demo-USDC mint key,
+# What goes in: operator, the two reporters, creator, bettors, maker, treasury, the eUSDC mint key,
 # the faucet, and state.env (addresses only). What stays OUT, always: the roots, the
 # guardian and the deployer. Those can change or upgrade the programs; these can only run the demo.
 # The blob is written to a file (not printed), because it is a secret.
@@ -16,7 +16,8 @@ FILES=(operator reporter1 reporter2 creator bettor1 bettor2 maker treasury usdc-
 for f in "${FILES[@]}"; do [ -f "$D/$f.json" ] || { echo "missing $D/$f.json"; exit 1; }; done
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 for f in "${FILES[@]}"; do cp "$D/$f.json" "$TMP/"; done
-[ -f "$D/inplay-keeper.json" ] && cp "$D/inplay-keeper.json" "$TMP/"   # optional: the pm-AMM in-play keeper (hot key, devnet mUSDC only)
+[ -f "$D/real-matches.json" ] && cp "$D/real-matches.json" "$TMP/"            # optional: the real matches the demo can offer (not secret)
+[ -f "$D/inplay-keeper.json" ] && cp "$D/inplay-keeper.json" "$TMP/"   # optional: the pm-AMM in-play keeper (hot key, devnet eUSDC only)
 grep -v '^RPC_URL=' "$STATE" > "$TMP/state.env"     # the host sets its own RPC
 # COPYFILE_DISABLE / --no-xattrs keep macOS metadata out of the bundle (it only produces warnings on the server)
 COPYFILE_DISABLE=1 tar $(tar --help 2>&1 | grep -q -- --no-xattrs && echo --no-xattrs) $(tar --help 2>&1 | grep -q -- --no-mac-metadata && echo --no-mac-metadata) -czf - -C "$TMP" . | base64 | tr -d '\n' > "$OUT"

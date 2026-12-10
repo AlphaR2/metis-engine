@@ -90,7 +90,7 @@ program id or a seed.
 | `treasury`, `quote_mint` | high friction: `update_config_critical` needs **two distinct roots** |
 
 The `localnet` build shortens the timers (dispute 20 s, grace 120 s,
-creator claim 180 s, claim window 300 s, cancel after 600 s; oracle lead 30 s, override 120 s) so
+creator claim 180 s, claim window 300 s, cancel after 1200 s; oracle lead 30 s, override 120 s) so
 a whole life fits in minutes. It also uses throwaway keys. It is never deployed anywhere real.
 
 ## Who may do what
@@ -138,6 +138,6 @@ when nobody is selling.
 ## Running it
 
 - Local rehearsal: `NET=local devnet/local-validator.sh`, then the same `devnet/` scripts with `NET=local`.
-- Devnet: [devnet-setup.md](devnet-setup.md). Hosting: [deployment.md](deployment.md).
+- Devnet: the scripts in `devnet/` (`00-build.sh`, `01-setup.sh`, `02-start.sh`, `verify.sh`).
 - Mainnet: [deploy/deploy.sh](../deploy/deploy.sh) (build, deploy, init, attest, verify).
 - Review notes and open decisions: [security-review.md](security-review.md).

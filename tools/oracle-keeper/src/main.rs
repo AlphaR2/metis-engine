@@ -23,7 +23,7 @@
 //!   KEEPER_PROVIDER           football-data | api-football (run only)
 //!   PROVIDER_API_KEY          the provider's key (run only)
 //!   KEEPER_PROVIDER_BASE_URL  optional; point the provider at another host, e.g. a local mock
-//!   KEEPER_WATCH              path to a JSON file: [{"fixture_root": "<hex>", "external_id": "<id>"}]
+//!   KEEPER_WATCH              path to a JSON file, re-read every round: [{"fixture_root": "<hex>", "external_id": "<id>"}]
 //!   KEEPER_POLL_SECS          seconds between rounds (default 30)
 //!   KEEPER_HEALTH_FILE        optional; written after every round with `<unix time> ok|degraded`
 //!   RPC calls are retried with backoff; Ctrl-C / SIGTERM stops cleanly between rounds.
@@ -94,16 +94,26 @@ fn load_watch() -> Result<Vec<Watch>, String> {
 async fn run() -> Result<(), String> {
     let reporter = load_keypair()?;
     let source = build_source()?;
-    let watches = load_watch()?;
+    let mut watches = load_watch()?;
     let poll = Duration::from_secs(std::env::var("KEEPER_POLL_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(30));
     let keeper = Keeper::new(chain::Retrying::new(RpcChain::new(&env("KEEPER_RPC_URL")?)), reporter, source);
 
     tracing::info!(reporter = %keeper.reporter.pubkey(), provider = keeper.source.id(), matches = watches.len(), "keeper started");
     loop {
+        // The watch file is re-read every round, so a match added while the keeper runs is picked up
+        // (and one taken out is dropped). A file that is mid-write or broken keeps the last good list.
+        match load_watch() {
+            Ok(fresh) => watches = fresh,
+            Err(e) => tracing::warn!(error = %e, "watch file unreadable, keeping the previous list"),
+        }
         let mut healthy = true;
-        for watch in &watches {
+        // Every watched match is ticked at once: a report waits for the chain to confirm, so one after another would
+        // make each phase of each match wait for all the others.
+        let keeper_ref = &keeper;
+        let results = futures::future::join_all(watches.iter().map(|w| async move { (w, keeper_ref.tick(w).await) })).await;
+        for (watch, result) in results {
             let root = fixture::to_hex(&watch.fixture_root);
-            match keeper.tick(watch).await {
+            match result {
                 Ok(Tick::Submitted { claim, signature }) => {
                     tracing::info!(%root, status = ?claim.status, score = claim.score, %signature, "reported")
                 }

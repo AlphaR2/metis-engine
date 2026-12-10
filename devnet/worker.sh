@@ -7,6 +7,9 @@
 #   RPC_URL            a devnet RPC endpoint
 #   METIS_KEYS_B64     from devnet/pack-secrets.sh (unpacked once, into DEMO_KEYS)
 #   DEMO_KEYS          where keys and state live: a persistent volume, default /data/keys
+#   DIRECTOR_TOKEN     shared with the website (DEMO_DIRECTOR_TOKEN): required, the demo director refuses without it
+#   FOOTBALL_DATA_KEY  optional: football-data.org token, enables the demo's "Real result" option
+#   PORT               the demo director listens here (default 8090)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export NET=${NET:-devnet}
@@ -21,6 +24,9 @@ if [ ! -f "$DEMO_KEYS/operator.json" ]; then
   chmod 600 "$DEMO_KEYS"/*.json
   echo "keys unpacked into $DEMO_KEYS"
 fi
+
+# the football-data.org token for the demo's "Real result" option, kept in a file the mock provider reads
+if [ -n "${FOOTBALL_DATA_KEY:-}" ]; then (umask 077; printf '%s' "$FOOTBALL_DATA_KEY" > "$DEMO_KEYS/football-data.key"); fi
 
 devnet/02-start.sh
 # the watchdog, in the foreground (it is the container's main process): every 20 s, if any background process

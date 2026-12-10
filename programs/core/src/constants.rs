@@ -99,7 +99,7 @@ pub const CANCEL_AFTER_SECS: i64 = 7 * 24 * 60 * 60;
 /// Shortened for the local rehearsal build only (see the `localnet` feature), so a whole
 /// market life fits in minutes. Every other build uses the real value above.
 #[cfg(feature = "short-timers")]
-pub const CANCEL_AFTER_SECS: i64 = 600;
+pub const CANCEL_AFTER_SECS: i64 = 1200;
 
 /// How long after settlement or cancellation holders have to claim before the market can be
 /// closed and its dust swept.

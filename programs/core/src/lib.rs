@@ -14,7 +14,7 @@ pub mod validation;
 #[cfg(test)]
 mod tests;
 
-declare_id!("79uea7X34YHRUQFkLAR5rwupHQf6Z7ASbBGfzxRDu8ws");
+declare_id!("D9qzpMLYPvUXv9GTtoQ61PdLDeLkrjs83chFHvbusnCd");
 
 // Off when another crate links this one as a library (the aggregator reads layouts and runs
 // the curve math off-chain); two entrypoints in one binary would collide.

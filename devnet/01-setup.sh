@@ -10,10 +10,10 @@
 #                           ROOT_A, ROOT_B  key files of TWO of the three root signers compiled into the programs
 #   NET=local             a validator from local-validator.sh; programs preloaded, throwaway keys, SOL by airdrop.
 #
-#   QUOTE_MINT            optional: an EXISTING 6-decimal stablecoin mint to denominate markets in (for example the
-#                         mUSDC devnet mint 3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ). Unset (the default), a demo
-#                         USDC mint is created here with the `faucet` key as its mint authority. With QUOTE_MINT set,
-#                         nothing is minted: the demo keys only get token accounts, and you fund them yourself.
+#   QUOTE_MINT            optional: an EXISTING 6-decimal stablecoin mint to denominate markets in. Unset (the default),
+#                         the demo coin, eUSDC, is created here with the `faucet` key as its mint authority: that key
+#                         then hands it out through the demo director. With QUOTE_MINT set, nothing is minted: the demo
+#                         keys only get token accounts, and you fund them yourself.
 set -euo pipefail
 . "$(dirname "$0")/common.sh"
 DONE=$D/done; mkdir -p "$DONE"
